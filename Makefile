@@ -4,10 +4,11 @@
 # Targets
 #   make               → check-deps + example + benchmark
 #   make run-example   → run the usage demo
+#   make test          → dependency-free C++20 regression suite
 #   make bench         → run the runtime benchmark
-#   make bench-report  → run compile/runtime benchmarks and write graphs
+#   make bench-report  → offline report (BENCH_REPORT_STAGE selects prepare/build/measure)
 #   make compile-syntax  → template/constexpr instantiation cost (-fsyntax-only)
-#   make compile-object  → full compile cost incl. codegen (-c -O2)
+#   make compile-object  → full compile cost incl. codegen (-c -O3)
 #   make check-deps    → verify include paths are found
 #   make clean
 #
@@ -21,7 +22,8 @@ CXX := clang++
 # NIX_CFLAGS_COMPILE is injected by `nix develop` and already contains
 # -isystem flags for every package in the devShell (glaze,
 # benchmark, libcxx, …).  No manual find/pkg-config needed for includes.
-BENCH_LIBS := $(shell pkg-config --libs benchmark 2>/dev/null || echo "-lbenchmark")
+# Lazy expansion keeps standalone tests independent of benchmark/pkg-config.
+BENCH_LIBS = $(shell pkg-config --libs benchmark 2>/dev/null || echo "-lbenchmark")
 
 INCLUDES   := -I. $(NIX_CFLAGS_COMPILE)
 CXXFLAGS   := -std=c++23 -O3 -march=native $(INCLUDES) -Wall -Wextra
@@ -49,9 +51,15 @@ CT_DRIVERS := _ct_meta.cc _ct_if.cc _ct_glaze.cc
 .PHONY: all run-example bench bench-report \
         compile-syntax compile-object compile-time \
         compile_commands.json \
-        check-deps clean
+        check-deps clean test
 
 all: check-deps example benchmark compile_commands.json
+
+# Python invokes the compiler and owns all temporary build outputs.
+# Example: make test TEST_FLAGS="--sanitizers on"
+TEST_FLAGS ?=
+test:
+	python3 scripts/test.py --cxx "$(CXX)" $(TEST_FLAGS)
 
 # ── dependency guard ─────────────────────────────────────────
 # NIX_CFLAGS_COMPILE is only set inside `nix develop`.
@@ -86,15 +94,20 @@ run-example: example
 	./example
 
 bench: benchmark
+	@echo "Google console times are per 30,600-lookup batch, not per lookup."
 	./benchmark --benchmark_format=console
 
-bench-report: check-deps benchmark
-	python3 scripts/bench_report.py
+# No implicit compiler or timing run. External output path is mandatory.
+# Measurement additionally needs a parent-issued grant and the shared lock.
+BENCH_REPORT_STAGE ?= report
+BENCH_REPORT_FLAGS ?=
+bench-report:
+	python3 -B scripts/bench_report.py $(BENCH_REPORT_STAGE) --cxx "$(CXX)" $(BENCH_REPORT_FLAGS)
 
 # ── compile-time: syntax-only ────────────────────────────────
 # Template instantiation + semantic analysis cost; no codegen.
 # Use as a lower-bound / header-cost estimate.
-compile-syntax: check-deps $(CT_DRIVERS)
+compile-syntax: check-deps $(CT_DRIVERS) ct_keys.hh meta_match.hh
 	@echo "=== Compile-time: -fsyntax-only (template instantiation, no codegen) ==="
 	@echo ""
 	$(eval CT_FLAGS := $(CT_SYNTAX))
@@ -105,8 +118,8 @@ compile-syntax: check-deps $(CT_DRIVERS)
 
 # ── compile-time: full object ─────────────────────────────────
 # Template + optimization + codegen; closest to real-world build cost.
-compile-object: check-deps $(CT_DRIVERS)
-	@echo "=== Compile-time: -c -O2 (template + codegen) ==="
+compile-object: check-deps $(CT_DRIVERS) ct_keys.hh meta_match.hh
+	@echo "=== Compile-time: -c -O3 (template + codegen) ==="
 	@echo ""
 	$(eval CT_FLAGS := $(CT_OBJECT))
 	$(call measure_compile,meta_match  (trie),_ct_meta.cc -o /tmp/_mm_meta.o)
@@ -134,7 +147,7 @@ example.s: example.cc meta_match.hh
 	$(CXX) $(ASM_FLAGS) -o $(ASM_DIR)/example.s example.cc
 	@echo "→ written: $(ASM_DIR)/example.s"
 
-asm-ct: $(CT_DRIVERS)
+asm-ct: $(CT_DRIVERS) ct_keys.hh meta_match.hh
 	@mkdir -p $(ASM_DIR)
 	$(CXX) $(ASM_FLAGS) -o $(ASM_DIR)/ct_meta.s   _ct_meta.cc
 	$(CXX) $(ASM_FLAGS) -o $(ASM_DIR)/ct_if.s     _ct_if.cc

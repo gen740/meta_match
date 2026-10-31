@@ -1,0 +1,148 @@
+// Generated corpus keys are substituted by compare_optimization.py.
+#include "meta_match.hh"
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <iostream>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <vector>
+
+@CORE@
+
+struct Input {
+  std::string text;
+  std::size_t expected;
+};
+
+// Specified bounded sampling and Fisher-Yates, not implementation-dependent
+// std::uniform_int_distribution/std::shuffle. All random work precedes timing.
+static std::uint64_t bounded(std::mt19937_64& rng, std::uint64_t n) {
+  const auto threshold = (std::uint64_t(0) - n) % n;
+  for (;;) {
+    auto x = rng();
+    if (x >= threshold) return x % n;
+  }
+}
+
+static std::string miss(std::string key, unsigned kind) {
+  if (kind == 0) {
+    // Corpus keys are nonempty ASCII; select a globally absent first byte.
+    for (unsigned c = 1; c < 256; ++c) {
+      bool present = false;
+      for (auto k : keys) present |= static_cast<unsigned char>(k[0]) == c;
+      if (!present) { key[0] = static_cast<char>(c); return key; }
+    }
+  } else if (kind == 1) {
+    for (unsigned c = 1; c < 256; ++c) {
+      auto s = key;
+      s.back() = static_cast<char>(c);
+      if (std::find(keys.begin(), keys.end(), s) == keys.end()) return s;
+    }
+  } else {
+    // Reject by a length absent from the complete key set.
+    do { key += '!'; } while (std::any_of(keys.begin(), keys.end(),
+      [&](auto k) { return k.size() == key.size(); }));
+    return key;
+  }
+  throw std::runtime_error("cannot construct miss");
+}
+
+// C linkage and noinline preserve an identifiable function in assembly;
+// meta_match and the observable handlers are inlined inside its native loop.
+extern "C" __attribute__((noinline)) std::int64_t timed_region(
+    const std::string_view* inputs, std::size_t n, std::size_t passes,
+    std::uint64_t* counts, std::uint64_t* misses, bool timed) {
+  auto handlers = make_handlers<0>(counts);
+  std::chrono::steady_clock::time_point start{};
+  if (timed) start = std::chrono::steady_clock::now();
+  asm volatile("# META_MATCH_TIMED_BEGIN" ::: "memory");
+  for (std::size_t p = 0; p < passes; ++p) {
+    for (std::size_t i = 0; i < n; ++i) {
+      if (!meta_match::match(inputs[i], handlers)) ++*misses;
+    }
+  }
+  asm volatile("# META_MATCH_TIMED_END" ::: "memory");
+  if (!timed) return 0;
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+      std::chrono::steady_clock::now() - start).count();
+}
+
+int main(int argc, char** argv) {
+  try {
+    if (argc != 6) throw std::runtime_error("mode passes target-inputs seed timed(0/1)");
+    const std::string mode = argv[1];
+    const auto passes = std::stoull(argv[2]);
+    const auto requested = std::stoull(argv[3]);
+    const auto seed = std::stoull(argv[4]);
+    const bool timed = std::stoi(argv[5]) != 0;
+    if (!passes || !requested) throw std::runtime_error("zero workload");
+    if (mode != "hits" && mode != "exactmixed50" && mode != "firstbyte" &&
+        mode != "lastbyte" && mode != "lengthmiss") throw std::runtime_error("bad mode");
+    // Every block has uniform key frequencies; mixed blocks are exactly 50%
+    // hits and one sixth each first-byte, last-byte, and length misses.
+    const auto blocks = (requested + 6 * keys.size() - 1) / (6 * keys.size());
+    std::vector<Input> owned;
+    for (std::size_t b = 0; b < blocks; ++b) {
+      for (std::size_t k = 0; k < keys.size(); ++k) {
+        for (unsigned j = 0; j < 6; ++j) {
+          const bool hit = mode == "hits" || (mode == "exactmixed50" && j < 3);
+          unsigned kind = mode == "firstbyte" ? 0 : mode == "lastbyte" ? 1 : 2;
+          if (mode == "exactmixed50" && !hit) kind = j - 3;
+          owned.push_back({hit ? std::string(keys[k]) : miss(std::string(keys[k]), kind),
+                           hit ? k : keys.size()});
+        }
+      }
+    }
+    std::mt19937_64 rng(seed);
+    for (std::size_t i = owned.size(); i > 1; --i)
+      std::swap(owned[i - 1], owned[bounded(rng, i)]);
+    std::vector<std::string_view> inputs;
+    std::array<std::uint64_t, keys.size()> expected{}, actual{};
+    std::uint64_t expected_misses = 0, actual_misses = 0;
+    // Independent linear string oracle; no meta_match in expected results.
+    std::uint64_t input_hash = 1469598103934665603ULL;
+    for (const auto& item : owned) {
+      auto it = std::find(keys.begin(), keys.end(), item.text);
+      auto index = static_cast<std::size_t>(it - keys.begin());
+      if (index != item.expected) throw std::runtime_error("input oracle disagreement");
+      if (index == keys.size()) expected_misses += passes;
+      else expected[index] += passes;
+      inputs.emplace_back(item.text);
+      for (unsigned char c : item.text) input_hash = (input_hash ^ c) * 1099511628211ULL;
+      input_hash = (input_hash ^ item.text.size()) * 1099511628211ULL;
+    }
+    if (passes > UINT64_MAX / inputs.size()) throw std::runtime_error("counter overflow");
+    // Warmup also checks each dispatch independently, preventing equal-frequency
+    // counter totals from concealing a permutation of handler identities.
+    for (const auto& item : owned) {
+      std::array<std::uint64_t, keys.size()> one{};
+      auto hs = make_handlers<0>(one.data());
+      bool found = meta_match::match(item.text, hs);
+      if (found != (item.expected < keys.size())) throw std::runtime_error("match flag");
+      for (std::size_t i = 0; i < keys.size(); ++i)
+        if (one[i] != std::uint64_t(i == item.expected)) throw std::runtime_error("handler identity");
+    }
+    auto ns = timed_region(inputs.data(), inputs.size(), passes,
+                           actual.data(), &actual_misses, timed);
+    if (actual != expected || actual_misses != expected_misses)
+      throw std::runtime_error("timed-region counters disagree with oracle");
+    // Nonlinear digest supplements (does not replace) exact per-key counters.
+    std::uint64_t digest = 0x243f6a8885a308d3ULL;
+    for (auto x : actual) digest = (digest ^ (x + 0x9e3779b97f4a7c15ULL)) * 0xbf58476d1ce4e5b9ULL;
+    digest = (digest ^ actual_misses) * 0x94d049bb133111ebULL;
+    std::cout << "{\"ns\":" << ns << ",\"inputs\":" << inputs.size()
+              << ",\"passes\":" << passes << ",\"calls\":" << inputs.size() * passes
+              << ",\"misses\":" << actual_misses << ",\"digest\":" << digest
+              << ",\"input_hash\":" << input_hash << ",\"counts\":[";
+    for (std::size_t i = 0; i < actual.size(); ++i) std::cout << (i ? "," : "") << actual[i];
+    std::cout << "]}\n";
+  } catch (const std::exception& e) {
+    std::cerr << e.what() << '\n'; return 1;
+  }
+}

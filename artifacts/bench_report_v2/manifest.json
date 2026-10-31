@@ -1,0 +1,169 @@
+{
+  "benchmark_binary_sha256": "a2636b0ab70b376be7f393a9fc5406a683c3916f9b303b5acdbc661b1c703109",
+  "benchmark_libs": [
+    "-lbenchmark"
+  ],
+  "compile_group_flags": {
+    "object_o1": [
+      "-O1",
+      "-c"
+    ],
+    "object_o3": [
+      "-O3",
+      "-c"
+    ],
+    "syntax": [
+      "-O3",
+      "-fsyntax-only"
+    ]
+  },
+  "compile_order_seed": 20261013,
+  "compile_runs": 3,
+  "compile_samples": 27,
+  "compile_warmup_count": 9,
+  "compile_warmups": 1,
+  "compiler": [
+    "/nix/store/74bkq55slcy7ssjnl9y3qdmjlgf219k8-clang-wrapper-22.1.5/bin/clang++"
+  ],
+  "compiler_version": "clang version 22.1.5\nTarget: arm64-apple-darwin\nThread model: posix\nInstalledDir: /nix/store/hmm2rf0237ykzsbc3csrcp8086m9bv5h-clang-22.1.5/bin\n",
+  "cpu_affinity_note": "CPU affinity setting failed; no pinned-core claim.",
+  "cpu_frequency_note": "Google-reported CPU frequency metadata is unreliable and is not used to infer hardware frequency.",
+  "environment_sha256": "c0fc3efaeb846f6263aafd02b4df286d151bab1e21de2bd6d1dac2678a61baee",
+  "flags": [
+    "-std=c++23",
+    "-march=native",
+    "-I.",
+    "-frandom-seed=bb5xwy5xh1",
+    "-isystem",
+    "/nix/store/bfjz20im57sr93gmcd03i5xmsmwfl8ip-llvm-22.1.5-dev/include",
+    "-fmacro-prefix-map=/nix/store/bfjz20im57sr93gmcd03i5xmsmwfl8ip-llvm-22.1.5-dev=/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-llvm-22.1.5-dev",
+    "-isystem",
+    "/nix/store/3zvdi4qy608m82538zp565f57z3lgp0c-ncurses-6.6-dev/include",
+    "-fmacro-prefix-map=/nix/store/3zvdi4qy608m82538zp565f57z3lgp0c-ncurses-6.6-dev=/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-ncurses-6.6-dev",
+    "-isystem",
+    "/nix/store/70mlrvqbsfkh41y2vwdqz6z5y357g2as-zlib-1.3.2-dev/include",
+    "-fmacro-prefix-map=/nix/store/70mlrvqbsfkh41y2vwdqz6z5y357g2as-zlib-1.3.2-dev=/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-zlib-1.3.2-dev",
+    "-isystem",
+    "/nix/store/g65bmk0d6g1ch4n7pvxfddhsiwgiv0l3-glaze-7.6.0/include",
+    "-fmacro-prefix-map=/nix/store/g65bmk0d6g1ch4n7pvxfddhsiwgiv0l3-glaze-7.6.0=/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-glaze-7.6.0",
+    "-isystem",
+    "/nix/store/w2zd8g8k3nqp1lg5niwdxnj06p9sdbi9-openssl-3.6.1-dev/include",
+    "-fmacro-prefix-map=/nix/store/w2zd8g8k3nqp1lg5niwdxnj06p9sdbi9-openssl-3.6.1-dev=/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-openssl-3.6.1-dev",
+    "-isystem",
+    "/nix/store/5cdbh0l4vf97g3h4in0fw5fx1jcfqwnn-google-benchmark-1.9.5/include",
+    "-fmacro-prefix-map=/nix/store/5cdbh0l4vf97g3h4in0fw5fx1jcfqwnn-google-benchmark-1.9.5=/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-google-benchmark-1.9.5",
+    "-isystem",
+    "/nix/store/ns3h2k3gcsmdmmrfx14vwzjik0hb0r3r-libcxx-22.1.5-dev/include",
+    "-fmacro-prefix-map=/nix/store/ns3h2k3gcsmdmmrfx14vwzjik0hb0r3r-libcxx-22.1.5-dev=/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-libcxx-22.1.5-dev",
+    "-isystem",
+    "/nix/store/mw5b8wx95y46h633ky6v0fmngyq2bk4k-compiler-rt-libc-22.1.5-dev/include",
+    "-fmacro-prefix-map=/nix/store/mw5b8wx95y46h633ky6v0fmngyq2bk4k-compiler-rt-libc-22.1.5-dev=/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-compiler-rt-libc-22.1.5-dev",
+    "-isystem",
+    "/nix/store/bfjz20im57sr93gmcd03i5xmsmwfl8ip-llvm-22.1.5-dev/include",
+    "-fmacro-prefix-map=/nix/store/bfjz20im57sr93gmcd03i5xmsmwfl8ip-llvm-22.1.5-dev=/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-llvm-22.1.5-dev",
+    "-isystem",
+    "/nix/store/3zvdi4qy608m82538zp565f57z3lgp0c-ncurses-6.6-dev/include",
+    "-fmacro-prefix-map=/nix/store/3zvdi4qy608m82538zp565f57z3lgp0c-ncurses-6.6-dev=/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-ncurses-6.6-dev",
+    "-isystem",
+    "/nix/store/70mlrvqbsfkh41y2vwdqz6z5y357g2as-zlib-1.3.2-dev/include",
+    "-fmacro-prefix-map=/nix/store/70mlrvqbsfkh41y2vwdqz6z5y357g2as-zlib-1.3.2-dev=/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-zlib-1.3.2-dev",
+    "-isystem",
+    "/nix/store/g65bmk0d6g1ch4n7pvxfddhsiwgiv0l3-glaze-7.6.0/include",
+    "-fmacro-prefix-map=/nix/store/g65bmk0d6g1ch4n7pvxfddhsiwgiv0l3-glaze-7.6.0=/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-glaze-7.6.0",
+    "-isystem",
+    "/nix/store/w2zd8g8k3nqp1lg5niwdxnj06p9sdbi9-openssl-3.6.1-dev/include",
+    "-fmacro-prefix-map=/nix/store/w2zd8g8k3nqp1lg5niwdxnj06p9sdbi9-openssl-3.6.1-dev=/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-openssl-3.6.1-dev",
+    "-isystem",
+    "/nix/store/5cdbh0l4vf97g3h4in0fw5fx1jcfqwnn-google-benchmark-1.9.5/include",
+    "-fmacro-prefix-map=/nix/store/5cdbh0l4vf97g3h4in0fw5fx1jcfqwnn-google-benchmark-1.9.5=/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-google-benchmark-1.9.5",
+    "-isystem",
+    "/nix/store/ns3h2k3gcsmdmmrfx14vwzjik0hb0r3r-libcxx-22.1.5-dev/include",
+    "-fmacro-prefix-map=/nix/store/ns3h2k3gcsmdmmrfx14vwzjik0hb0r3r-libcxx-22.1.5-dev=/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-libcxx-22.1.5-dev",
+    "-isystem",
+    "/nix/store/mw5b8wx95y46h633ky6v0fmngyq2bk4k-compiler-rt-libc-22.1.5-dev/include",
+    "-fmacro-prefix-map=/nix/store/mw5b8wx95y46h633ky6v0fmngyq2bk4k-compiler-rt-libc-22.1.5-dev=/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-compiler-rt-libc-22.1.5-dev"
+  ],
+  "format_version": 2,
+  "google_context": {
+    "caches": [
+      {
+        "level": 1,
+        "num_sharing": 0,
+        "size": 65536,
+        "type": "Data"
+      },
+      {
+        "level": 1,
+        "num_sharing": 0,
+        "size": 131072,
+        "type": "Instruction"
+      },
+      {
+        "level": 2,
+        "num_sharing": 1,
+        "size": 4194304,
+        "type": "Unified"
+      }
+    ],
+    "cpu_scaling_enabled": false,
+    "date": "2026-10-15T00:40:03+09:00",
+    "json_schema_version": 1,
+    "library_build_type": "release",
+    "library_version": "v1.9.5",
+    "load_avg": [
+      4.37012,
+      4.36035,
+      6.46533
+    ],
+    "mhz_per_cpu": 24,
+    "num_cpus": 14
+  },
+  "lookups_per_iteration": 30600,
+  "machine": "arm64",
+  "measurement_lock": "/tmp/meta-match-recovery/measurement.lock",
+  "measurement_slot": "updated-google-benchmark-final-exclusive",
+  "min_time": "0.1s",
+  "modes": {
+    "0": "hits_only_balanced_shuffled",
+    "1": "exact_50_percent_hits_shuffled",
+    "2": "absent_first_byte_misses",
+    "3": "last_byte_mutated_nonkeys",
+    "4": "unsupported_length_misses"
+  },
+  "platform": "Darwin gen740 27.0.0 Darwin Kernel Version 27.0.0: Tue Aug 11 21:05:42 PDT 2026; root:xnu-13432.1.9~1/RELEASE_ARM64_T6031 arm64",
+  "published_artifact_sha256": {
+    "compile_summary.json": "b5f6d09b3667a4ef570a98fa6c4e6dba7fd714abf297842258b7c049ff929fa0",
+    "compile_time.svg": "a3d4cc1ec0a35942380becb717c55f5808d84a86d684a9ed250f9e1381d1e02b",
+    "raw/runtime_benchmark.json": "a2c0a1e11442cb122cd7480f161c18bdf62819b02a785706dc12506f2a8a3354",
+    "runtime_benchmark.svg": "3666f27ad1df468fc248b93b357e1e74081c7b195bba0b29c254883e62f42740",
+    "runtime_summary.json": "f87c42cc84cfdf47651736f43a9e8b43bbea6101c8d480ca7144a3e2bf4e9f0b",
+    "summary.md": "6d404ff309d3776f6aa82ea5a0dd24d6424c61d62d466d271b4aa2807d92efdf"
+  },
+  "reporter_sha256": "2ebff647e5b9fe83f20a6b77d69885ba3defdb272d67aaa99ffac50443fa8b49",
+  "runtime_aggregate_rows": 420,
+  "runtime_case_order": "Google random interleaving enabled (library-selected random seed)",
+  "runtime_combinations": 105,
+  "runtime_flags": [
+    "-O3"
+  ],
+  "runtime_repetitions": 3,
+  "runtime_rows": 315,
+  "source_hashes": {
+    "_ct_glaze.cc": "f30b73251532b2dbdfdf67e5bcf431f7a6b56fb628946e2f0d07fbfa3b48711d",
+    "_ct_if.cc": "9997e15ceddc8e43c2e01d926004a5365d19466ae6d444aff3892d43e531c327",
+    "_ct_meta.cc": "db30a57129fea20797c897e76999c201ed982bc6f6afc0df76947badb4e73de7",
+    "benchmark.cc": "8037dc4af185ebe57261c0b12f8ca0f4f2de466ff6e0289fedfaca3838bd4f23",
+    "ct_keys.hh": "087a2feca57fa5a6dfa203efb4ebb1a2db275b9d33730d51535bb19f538d7eb2",
+    "meta_match.hh": "f704839a39fa52ac7eb29793cb66d42c5cefcf1591eab38f28d4e72a53d62ddc"
+  },
+  "status": "final corrected supported-length guard; parent-authorized measurement/publication",
+  "upstream_artifact_sha256": {
+    "compile_summary.json": "b5f6d09b3667a4ef570a98fa6c4e6dba7fd714abf297842258b7c049ff929fa0",
+    "compile_time.svg": "a3d4cc1ec0a35942380becb717c55f5808d84a86d684a9ed250f9e1381d1e02b",
+    "raw/runtime_benchmark.json": "a2c0a1e11442cb122cd7480f161c18bdf62819b02a785706dc12506f2a8a3354",
+    "runtime_benchmark.svg": "3666f27ad1df468fc248b93b357e1e74081c7b195bba0b29c254883e62f42740",
+    "runtime_summary.json": "f87c42cc84cfdf47651736f43a9e8b43bbea6101c8d480ca7144a3e2bf4e9f0b",
+    "summary.md": "a86cd0bd3ff6f7fdcb76a56f74638d070e4cacb6af8d14ca158cf44c2f6e1469"
+  },
+  "upstream_manifest_sha256": "1010d16866f344c5c05041ee5bf568b8066918077a8238eeeb2a57a40874e7af"
+}

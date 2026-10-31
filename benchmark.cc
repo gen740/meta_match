@@ -1,26 +1,31 @@
 #include <benchmark/benchmark.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <glaze/core/opts.hpp>
 #include <glaze/core/reflect.hpp>
+#include <limits>
+#include <mutex>
+#include <random>
+#include <stdexcept>
+#include <string>
 #include <string_view>
 #include <tuple>
 #include <type_traits>
+#include <vector>
 
 #include "meta_match.hh"
 
 namespace {
 
 using namespace meta_match;
-using namespace std::literals;
 constexpr auto kCaseNames = std::array{
-    "hits_only_randomized",
-    "hit_miss_randomized",
-    "miss_only",
+    "hits_only_balanced_shuffled", "exact_50_percent_hits_shuffled",
+    "absent_first_byte_misses", "last_byte_mutated_nonkeys",
+    "unsupported_length_misses",
 };
-
-constexpr std::size_t kSequenceSize = 1024;
+constexpr std::size_t kSequenceSize = 30600;
 constexpr int kModes = static_cast<int>(kCaseNames.size() - 1);
 
 template <std::size_t N>
@@ -31,23 +36,17 @@ consteval auto literal_sv(const char (&str)[N]) -> std::string_view {
 template <std::size_t N>
 consteval auto max_sv_size(const std::array<std::string_view, N>& values)
     -> std::size_t {
-  std::size_t max_size = 0;
-  for (const auto value : values) {
-    if (value.size() > max_size) {
-      max_size = value.size();
-    }
-  }
-  return max_size;
+  std::size_t result = 0;
+  for (auto value : values) result = std::max(result, value.size());
+  return result;
 }
 
-// ============================================================================
-// Benchmark callable — tracks hit count and mixes internal state
-// (prevents the compiler from optimising away calls to the handler)
-// ============================================================================
-
+// Intentionally retains the original callback work: a uint64 count plus a
+// xorshift/add state transition per hit. This measures dispatch WITH callbacks,
+// not dispatch alone. All per-key counts and states are observed independently.
 template <StringLiteral Key>
 struct BenchFn {
-  int hit_count = 0;
+  std::uint64_t hit_count = 0;
   std::uint64_t state =
       0x9e3779b97f4a7c15ULL ^ static_cast<std::uint64_t>(Key[0]);
 
@@ -432,129 +431,144 @@ struct BenchFn {
 #define COMMAND_AS_SV(_, literal) literal_sv(literal),
 #define COMMAND_AS_HANDLER(_, literal) make_handler<literal>(BenchFn<literal>{}),
 #define COMMAND_AS_CASE(index, literal) \
-  case index:                           \
+  case index:                          \
     std::get<index>(commands)();        \
     return;
 
-#define DEFINE_DATASET(TypeName, Count, ListMacro, Miss0, Miss1, Miss2, Miss3) \
-  struct TypeName {                                                            \
-    inline static constexpr std::size_t kN = Count;                            \
-    inline static constexpr std::array<std::string_view, kN> kCommands{        \
-        ListMacro(COMMAND_AS_SV)};                                             \
-    inline static constexpr std::array<std::string_view, 4> kMissValues{       \
-        literal_sv(Miss0), literal_sv(Miss1), literal_sv(Miss2),               \
-        literal_sv(Miss3)};                                                    \
-    inline static constexpr std::size_t kMaxInputSize =                        \
-        max_sv_size(kCommands) > max_sv_size(kMissValues)                      \
-            ? max_sv_size(kCommands)                                           \
-            : max_sv_size(kMissValues);                                        \
-                                                                               \
-    using commands_t = decltype(std::tuple{ListMacro(COMMAND_AS_HANDLER)});    \
-                                                                               \
-    static auto make_commands() -> commands_t {                                \
-      return std::tuple{ListMacro(COMMAND_AS_HANDLER)};                        \
-    }                                                                          \
-    using glaze_keys_t = glz::keys_wrapper<kCommands>;                         \
-    inline static constexpr auto& kGlazeHashInfo =                             \
-        glz::hash_info<glaze_keys_t>;                                          \
-                                                                               \
-    template <class Commands>                                                  \
-    static inline __attribute__((always_inline)) void invoke_by_index(         \
-        std::size_t index, Commands& commands) {                               \
-      switch (index) { ListMacro(COMMAND_AS_CASE) default : return; }          \
-    }                                                                          \
+#define DEFINE_DATASET(TypeName, Count, ListMacro)                            \
+  struct TypeName {                                                          \
+    inline static constexpr std::size_t kN = Count;                          \
+    inline static constexpr std::array<std::string_view, kN> kCommands{      \
+        ListMacro(COMMAND_AS_SV)};                                           \
+    inline static constexpr std::size_t kMaxInputSize =                      \
+        max_sv_size(kCommands) + 1;                                          \
+    static_assert(kSequenceSize % (6 * kN) == 0);                            \
+    using commands_t = decltype(std::tuple{ListMacro(COMMAND_AS_HANDLER)});  \
+    static auto make_commands() -> commands_t {                             \
+      return std::tuple{ListMacro(COMMAND_AS_HANDLER)};                      \
+    }                                                                       \
+    inline static constexpr auto kSupportedLengths = [] {                  \
+      std::array<bool, kMaxInputSize> lengths{};                             \
+      for (auto key : kCommands) lengths[key.size()] = true;                \
+      return lengths;                                                       \
+    }();                                                                    \
+    static constexpr bool supports_length(std::size_t size) {               \
+      return size < kSupportedLengths.size() && kSupportedLengths[size];   \
+    }                                                                       \
+    using glaze_keys_t = glz::keys_wrapper<kCommands>;                       \
+    inline static constexpr auto& kGlazeHashInfo =                           \
+        glz::hash_info<glaze_keys_t>;                                        \
+    template <class Commands>                                               \
+    static inline __attribute__((always_inline)) void invoke_by_index(      \
+        std::size_t index, Commands& commands) {                            \
+      switch (index) { ListMacro(COMMAND_AS_CASE) default: return; }         \
+    }                                                                       \
   }
 
-DEFINE_DATASET(HttpMethods10, 10, HTTP_METHODS_10, "POZT", "OPTION", "GETTING",
-               "XGET");
-DEFINE_DATASET(JsonFields10, 10, JSON_FIELDS_10, "emali", "created_att", "meta",
-               "metadata_extra");
-DEFINE_DATASET(PrefixFamily10, 10, PREFIX_FAMILY_10, "ge", "gete", "setting",
-               "setenvx");
-DEFINE_DATASET(FirstByteDistinct10, 10, FIRST_BYTE_DISTINCT_10, "k000", "a001",
-               "a0000", "000a");
-DEFINE_DATASET(TailDistinct10, 10, TAIL_DISTINCT_10, "aaaaaaaaaaX", "aaaaaaaaaa",
-               "aaaaaaaaaa00", "baaaaaaaaa0");
-DEFINE_DATASET(HttpHeaders50, 50, HTTP_HEADERS_50, "X-Definitely-Not-A-Header",
-               "Content-Security-Policx", "Content", "Content-Type-Extra");
-DEFINE_DATASET(HashPrefix4byte255, 255, HASH_PREFIX_4byte_255, "CE1A", "1A3F",
-               "AAAA", "FFFF");
+DEFINE_DATASET(HttpMethods10, 10, HTTP_METHODS_10);
+DEFINE_DATASET(JsonFields10, 10, JSON_FIELDS_10);
+DEFINE_DATASET(PrefixFamily10, 10, PREFIX_FAMILY_10);
+DEFINE_DATASET(FirstByteDistinct10, 10, FIRST_BYTE_DISTINCT_10);
+DEFINE_DATASET(TailDistinct10, 10, TAIL_DISTINCT_10);
+DEFINE_DATASET(HttpHeaders50, 50, HTTP_HEADERS_50);
+DEFINE_DATASET(HashPrefix4byte255, 255, HASH_PREFIX_4byte_255);
 
 #undef DEFINE_DATASET
 #undef COMMAND_AS_CASE
 #undef COMMAND_AS_HANDLER
 #undef COMMAND_AS_SV
 
-// ============================================================================
-// RNG + sequence generator
-// ============================================================================
+// Specified mt19937_64 + rejection sampling + Fisher-Yates. Do not replace with
+// std::shuffle/distributions: their mapping is implementation-dependent.
+[[nodiscard]] auto bounded_random(std::mt19937_64& rng, std::uint64_t n)
+    -> std::uint64_t {
+  const auto threshold = (std::uint64_t{0} - n) % n;
+  for (;;) {
+    auto x = rng();
+    if (x >= threshold) return x % n;
+  }
+}
 
-[[nodiscard]] auto next_random(std::uint64_t& state) -> std::uint64_t {
-  state = state * 6364136223846793005ULL + 1442695040888963407ULL;
-  return state;
+template <class Dataset>
+[[nodiscard]] auto oracle_index(std::string_view value) -> std::size_t {
+  for (std::size_t i = 0; i < Dataset::kN; ++i)
+    if (value == Dataset::kCommands[i]) return i;
+  return Dataset::kN;
+}
+
+template <class Dataset>
+[[nodiscard]] auto make_miss(std::string_view key, unsigned kind) -> std::string {
+  std::string value(key);
+  if (kind == 0) {
+    for (unsigned byte = 1; byte < 256; ++byte) {
+      bool present = false;
+      for (auto k : Dataset::kCommands)
+        present |= static_cast<unsigned char>(k.front()) == byte;
+      if (!present) { value.front() = static_cast<char>(byte); return value; }
+    }
+  } else if (kind == 1) {
+    for (unsigned byte = 1; byte < 256; ++byte) {
+      if (byte == static_cast<unsigned char>(key.back())) continue;
+      value.back() = static_cast<char>(byte);
+      if (oracle_index<Dataset>(value) == Dataset::kN) return value;
+    }
+  } else if (kind == 2) {
+    do { value += '!'; } while (Dataset::supports_length(value.size()));
+    return value;
+  }
+  throw std::runtime_error("cannot construct nonkey");
 }
 
 template <class Dataset>
 struct BenchInput {
-  std::array<char, Dataset::kMaxInputSize + 1> storage{};
-  std::uint8_t size = 0;
+  std::array<char, Dataset::kMaxInputSize> storage{};
+  std::size_t size = 0;
 
   void assign(std::string_view value) {
-    size = static_cast<std::uint8_t>(value.size());
-    for (std::size_t i = 0; i < value.size(); ++i) {
-      storage[i] = value[i];
-    }
-    storage[value.size()] = '\x7f';
+    if (value.size() > storage.size()) throw std::runtime_error("input too long");
+    size = value.size();
+    std::copy(value.begin(), value.end(), storage.begin());
   }
-
   [[nodiscard]] auto view() const -> std::string_view {
     return {storage.data(), size};
   }
 };
 
 template <class Dataset>
-[[nodiscard]] auto make_sequence(int mode)
-    -> std::array<BenchInput<Dataset>, kSequenceSize> {
-  std::array<BenchInput<Dataset>, kSequenceSize> seq{};
-  std::uint64_t rng = 0x9e3779b97f4a7c15ULL +
-                      static_cast<std::uint64_t>(mode) * 0xbf58476d1ce4e5b9ULL;
-
-  for (auto& entry : seq) {
-    const auto val = next_random(rng);
-    if (mode == 0) {
-      entry.assign(Dataset::kCommands[val % Dataset::kN]);
-    } else if (mode == 2) {
-      entry.assign(Dataset::kMissValues[val % Dataset::kMissValues.size()]);
-    } else {
-      const auto idx = val % (Dataset::kN + 1);
-      entry.assign((idx == Dataset::kN)
-                       ? Dataset::kMissValues[val % Dataset::kMissValues.size()]
-                       : Dataset::kCommands[idx]);
+[[nodiscard]] auto make_sequence(int mode) -> std::vector<BenchInput<Dataset>> {
+  if (mode < 0 || mode > kModes) throw std::runtime_error("invalid mode");
+  std::vector<BenchInput<Dataset>> seq(kSequenceSize);
+  // Each block has six entries per key. Mixed mode has three hits and one of
+  // each miss kind, hence exactly 50% hits, with uniform per-key hit counts.
+  std::size_t pos = 0;
+  for (std::size_t b = 0; b < kSequenceSize / (6 * Dataset::kN); ++b) {
+    for (auto key : Dataset::kCommands) {
+      for (unsigned j = 0; j < 6; ++j) {
+        const bool hit = mode == 0 || (mode == 1 && j < 3);
+        if (hit) seq[pos++].assign(key);
+        else seq[pos++].assign(make_miss<Dataset>(key, mode == 1 ? j - 3 : mode - 2));
+      }
     }
   }
+  std::mt19937_64 rng(0x9e3779b97f4a7c15ULL +
+                     static_cast<std::uint64_t>(mode) * 0xbf58476d1ce4e5b9ULL);
+  for (std::size_t i = seq.size(); i > 1; --i)
+    std::swap(seq[i - 1], seq[bounded_random(rng, i)]);
   return seq;
 }
 
-// ============================================================================
-// Approach 1: meta_match — compile-time trie (this library)
-// ============================================================================
-
+// Three direct, inlined strategies using exactly the same callable tuple.
 template <class Dataset>
 struct MetaMatchRunner {
-  static void run(std::string_view value,
-                  typename Dataset::commands_t& commands) {
-    static_cast<void>(match(value, commands));
+  static inline __attribute__((always_inline)) bool run(
+      std::string_view value, typename Dataset::commands_t& commands) {
+    return match(value, commands);
   }
 };
 
-// ============================================================================
-// Approach 2: if_match — linear short-circuit fold over equality checks
-// ============================================================================
-
 template <std::size_t I, class Commands>
-inline __attribute__((always_inline)) auto matches_at(std::string_view value,
-                                                      Commands& commands)
-    -> bool {
+inline __attribute__((always_inline)) bool matches_at(std::string_view value,
+                                                       Commands& commands) {
   using cmd_t = std::tuple_element_t<I, std::remove_reference_t<Commands>>;
   if (value == cmd_t::view()) {
     std::get<I>(commands)();
@@ -565,87 +579,189 @@ inline __attribute__((always_inline)) auto matches_at(std::string_view value,
 
 template <class Dataset>
 struct IfMatchRunner {
-  static void run(std::string_view value,
-                  typename Dataset::commands_t& commands) {
-    __asm__ volatile("# IfMatchRunner::run - begin");
-    [&]<std::size_t... I>(std::index_sequence<I...>) __attribute__((
-        always_inline)) -> auto {
-      static_cast<void>((matches_at<I>(value, commands) || ...));
-    }(std::make_index_sequence<
-                            std::tuple_size_v<typename Dataset::commands_t>>{});
-    __asm__ volatile("# IfMatchRunner::run - end");
+  static inline __attribute__((always_inline)) bool run(
+      std::string_view value, typename Dataset::commands_t& commands) {
+    return [&]<std::size_t... I>(std::index_sequence<I...>)
+        __attribute__((always_inline)) -> bool {
+      return (matches_at<I>(value, commands) || ...);
+    }(std::make_index_sequence<Dataset::kN>{});
   }
 };
-
-// ============================================================================
-// Approach 3: glaze_match — glaze perfect hash (keys_wrapper + hash_info)
-// ============================================================================
 
 template <class Dataset>
 struct GlazeMatchRunner {
-  static void run(std::string_view value,
-                  typename Dataset::commands_t& commands) {
+  static inline __attribute__((always_inline)) bool run(
+      std::string_view value, typename Dataset::commands_t& commands) {
+    // Glaze 7.6.0 reflect.hpp's front_hash reads 2/4/8 bytes unconditionally;
+    // sized unique_index does not check n > unique_index. Admit only actual
+    // key lengths, NOT merely [min,max]. The protected-page driver also checks
+    // every corpus with exact-size buffers (including empty/unsupported sizes).
+    if (!Dataset::supports_length(value.size())) return false;
     const auto index = glz::decode_hash_with_size<
         glz::JSON, typename Dataset::glaze_keys_t, Dataset::kGlazeHashInfo,
         Dataset::kGlazeHashInfo.type>::op(value.data(),
-                                          value.data() + value.size(),
-                                          value.size());
-    if (index >= Dataset::kN) {
-      return;
-    }
-    if (Dataset::kCommands[index] != value) {
-      return;
-    }
+                                       value.data() + value.size(), value.size());
+    if (index >= Dataset::kN || Dataset::kCommands[index] != value) return false;
     Dataset::invoke_by_index(index, commands);
+    return true;
   }
 };
 
-// ============================================================================
-// Generic benchmark driver
-// ============================================================================
+// Independent linear oracle and explicit uint64 transition, outside timing.
+// Compare EVERY per-key count and state after EVERY input, not just aggregates:
+// balanced counts alone would conceal a permutation of callback identities.
+template <class Dataset, template <class> class Runner>
+struct DispatchValidator {
+  typename Dataset::commands_t commands = Dataset::make_commands();
+  std::array<std::uint64_t, Dataset::kN> counts{}, states{};
+  std::uint64_t calls = 0, hits = 0;
+
+  DispatchValidator() {
+    for (std::size_t i = 0; i < Dataset::kN; ++i)
+      states[i] = 0x9e3779b97f4a7c15ULL ^
+                  static_cast<std::uint64_t>(Dataset::kCommands[i].front());
+  }
+
+  auto accept(std::string_view value) -> std::string {
+    const auto expected = oracle_index<Dataset>(value);
+    ++calls;
+    if (expected < Dataset::kN) {
+      ++hits;
+      ++counts[expected];
+      auto x = states[expected];
+      x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+      states[expected] = x + Dataset::kCommands[expected].size() *
+                                std::uint64_t{0xbf58476d1ce4e5b9ULL};
+    }
+    const bool found = Runner<Dataset>::run(value, commands);
+    if (found != (expected < Dataset::kN))
+      return "return value at input " + std::to_string(calls - 1);
+    std::array<std::uint64_t, Dataset::kN> actual_counts{}, actual_states{};
+    std::apply([&](const auto&... e) {
+      actual_counts = {e.fn.hit_count...};
+      actual_states = {e.fn.state...};
+    }, commands);
+    for (std::size_t i = 0; i < Dataset::kN; ++i) {
+      if (actual_counts[i] != counts[i] || actual_states[i] != states[i])
+        return "callback identity/count/state at input " + std::to_string(calls - 1) +
+               " key " + std::to_string(i);
+    }
+    return {};
+  }
+};
+
+template <class Dataset, template <class> class Runner, class Sequence>
+auto validate_sequence(const Sequence& seq, int mode) -> std::string {
+  DispatchValidator<Dataset, Runner> check;
+  for (const auto& entry : seq) {
+    if (auto error = check.accept(entry.view()); !error.empty()) return error;
+  }
+  const auto expected_hits = mode == 0 ? kSequenceSize : mode == 1 ? kSequenceSize / 2 : 0;
+  if (check.calls != kSequenceSize || check.hits != expected_hits)
+    return "sequence calls/hit fraction";
+  for (auto count : check.counts)
+    if (count != expected_hits / Dataset::kN) return "unbalanced key frequency";
+  return {};
+}
+
+// All strategies share the same immutable owned input sequence. Lazy setup and
+// successful OR failed oracle results are cached once per process, outside the
+// State clock, rather than repeated during calibration/repetitions.
+template <class Dataset>
+auto cached_sequence(int mode) -> const std::vector<BenchInput<Dataset>>& {
+  if (mode < 0 || mode > kModes) throw std::runtime_error("invalid mode");
+  static std::array<std::once_flag, kModes + 1> once;
+  static std::array<std::vector<BenchInput<Dataset>>, kModes + 1> sequences;
+  std::call_once(once[mode], [&] { sequences[mode] = make_sequence<Dataset>(mode); });
+  return sequences[mode];
+}
+
+template <class Dataset, template <class> class Runner>
+auto cached_validation(int mode) -> const std::string& {
+  if (mode < 0 || mode > kModes) throw std::runtime_error("invalid mode");
+  static std::array<std::once_flag, kModes + 1> once;
+  static std::array<std::string, kModes + 1> errors;
+  std::call_once(once[mode], [&] {
+    try {
+      errors[mode] = validate_sequence<Dataset, Runner>(cached_sequence<Dataset>(mode), mode);
+    } catch (const std::exception& error) {
+      errors[mode] = error.what();
+    }
+  });
+  return errors[mode];
+}
 
 template <class Dataset, template <class> class Runner>
 void bench(benchmark::State& state) {
   const auto mode = static_cast<int>(state.range(0));
-  const auto sequence = make_sequence<Dataset>(mode);
-  auto commands = Dataset::make_commands();
-  std::size_t index = 0;
-
-  for (auto _ : state) {
-    Runner<Dataset>::run(sequence[index].view(), commands);
-    benchmark::ClobberMemory();
-    index = (index + 1) % sequence.size();
+  const std::vector<BenchInput<Dataset>>* inputs = nullptr;
+  try {
+    if (const auto& error = cached_validation<Dataset, Runner>(mode); !error.empty()) {
+      state.SkipWithError(("validation error: " + error).c_str());
+      return;
+    }
+    inputs = &cached_sequence<Dataset>(mode);
+  } catch (const std::exception& error) {
+    state.SkipWithError((std::string("validation error: ") + error.what()).c_str());
+    return;
   }
-
-  auto total_hits = std::apply(
-      [](const auto&... e) -> auto { return (e.fn.hit_count + ... + 0); },
-      commands);
-  auto mixed_state = std::apply(
-      [](const auto&... e) -> auto { return (e.fn.state ^ ... ^ 0ULL); },
-      commands);
-  benchmark::DoNotOptimize(total_hits);
-  benchmark::DoNotOptimize(mixed_state);
-  state.counters["hits"] = static_cast<double>(total_hits);
+  const auto& sequence = *inputs;
+  auto commands = Dataset::make_commands();
+  std::uint64_t returned_hits = 0;
+  // One complete sequence per iteration: exactly balanced/50% queries even for
+  // tiny runs. Google Benchmark reports ns/BATCH; divide cpu_time (in ns) by
+  // lookups_per_iteration for ns/lookup. No indirect call or custom timer.
+  for (auto _ : state) {
+    for (const auto& entry : sequence) {
+      returned_hits += Runner<Dataset>::run(entry.view(), commands);
+      benchmark::ClobberMemory();  // identical for all three strategies
+    }
+  }
+  const auto iterations = static_cast<std::uint64_t>(state.iterations());
+  if (iterations > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) /
+                       kSequenceSize) {
+    state.SkipWithError("validation error: calls exceed items-processed range");
+    return;
+  }
+  const auto calls = iterations * kSequenceSize;
+  const auto expected_hits = mode == 0 ? calls : mode == 1 ? calls / 2 : 0;
+  std::uint64_t total_hits = 0;
+  bool counts_valid = true;
+  std::apply([&](auto&... e) {
+    ((benchmark::DoNotOptimize(e.fn.hit_count),
+      benchmark::DoNotOptimize(e.fn.state), total_hits += e.fn.hit_count,
+      counts_valid &= e.fn.hit_count == expected_hits / Dataset::kN), ...);
+  }, commands);
+  benchmark::DoNotOptimize(returned_hits);
+  if (!counts_valid || returned_hits != total_hits || total_hits != expected_hits) {
+    state.SkipWithError("validation error: timed per-key/return/hit totals disagree");
+    return;
+  }
+  state.counters["lookups_per_iteration"] = kSequenceSize;
+  state.counters["calls_total"] = static_cast<double>(calls);
+  state.counters["hits_total"] = static_cast<double>(total_hits);
+  state.counters["hit_fraction"] = calls ? static_cast<double>(total_hits) / calls : 0;
+  state.SetItemsProcessed(static_cast<std::int64_t>(calls));
   state.SetLabel(kCaseNames.at(static_cast<std::size_t>(mode)));
 }
 
+#ifndef META_MATCH_BENCHMARK_TEST
 #define REGISTER_DATASET(TypeName, Prefix)                   \
   static void Prefix##_meta_match(benchmark::State& state) { \
     bench<TypeName, MetaMatchRunner>(state);                 \
-  }                                                          \
+  }                                                         \
   static void Prefix##_if_match(benchmark::State& state) {   \
     bench<TypeName, IfMatchRunner>(state);                   \
-  }                                                          \
+  }                                                         \
   static void Prefix##_glaze(benchmark::State& state) {      \
     bench<TypeName, GlazeMatchRunner>(state);                \
-  }                                                          \
+  }                                                         \
   BENCHMARK(Prefix##_meta_match)                             \
-      ->DenseRange(0, kModes)                                \
-      ->Unit(benchmark::kNanosecond);                        \
+      ->DenseRange(0, kModes)->Unit(benchmark::kNanosecond);  \
   BENCHMARK(Prefix##_if_match)                               \
-      ->DenseRange(0, kModes)                                \
-      ->Unit(benchmark::kNanosecond);                        \
-  BENCHMARK(Prefix##_glaze)->DenseRange(0, kModes)->Unit(benchmark::kNanosecond)
+      ->DenseRange(0, kModes)->Unit(benchmark::kNanosecond);  \
+  BENCHMARK(Prefix##_glaze)                                  \
+      ->DenseRange(0, kModes)->Unit(benchmark::kNanosecond)
 
 REGISTER_DATASET(HttpMethods10, bench_http_methods_10);
 REGISTER_DATASET(JsonFields10, bench_json_fields_10);
@@ -654,8 +770,10 @@ REGISTER_DATASET(FirstByteDistinct10, bench_first_byte_distinct_10);
 REGISTER_DATASET(TailDistinct10, bench_tail_distinct_10);
 REGISTER_DATASET(HttpHeaders50, bench_http_headers_50);
 REGISTER_DATASET(HashPrefix4byte255, bench_hash_prefix_4byte_255);
-
 #undef REGISTER_DATASET
+#endif
+
+#undef HASH_PREFIX_4byte_255
 #undef HTTP_HEADERS_50
 #undef TAIL_DISTINCT_10
 #undef FIRST_BYTE_DISTINCT_10
@@ -665,4 +783,6 @@ REGISTER_DATASET(HashPrefix4byte255, bench_hash_prefix_4byte_255);
 
 }  // namespace
 
+#ifndef META_MATCH_BENCHMARK_TEST
 BENCHMARK_MAIN();
+#endif
