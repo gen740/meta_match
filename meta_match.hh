@@ -23,6 +23,8 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
+#include <cstring>
 #include <string_view>
 #include <tuple>
 #include <type_traits>
@@ -387,6 +389,40 @@ struct key_metadata {
     }
     return roots;
   }();
+
+  static constexpr auto first_byte_mask = []() {
+    std::array<std::uint64_t, 4> mask{};
+    for (std::size_t b = 0; b < 256; ++b) {
+      if (data.first_bytes[b]) {
+        mask[b >> 6] |= (std::uint64_t{1} << (b & 63));
+      }
+    }
+    return mask;
+  }();
+};
+
+// Compact edge tables for nodes with <=16 outgoing bytes, avoiding 256-case
+// switch expansion and 256-entry child tables in the common case.
+template <class Metadata, std::size_t Node>
+struct small_node_edges {
+  static constexpr auto bytes = []() {
+    std::array<unsigned int, 16> result{};
+    for (std::size_t i = 0; i < result.size(); ++i) result[i] = 256 + i;
+    constexpr auto n = Metadata::data.nodes[Node];
+    for (std::size_t i = 0; i < n.edge_count; ++i) {
+      result[i] = Metadata::data.edges[n.edge_begin + i].byte;
+    }
+    return result;
+  }();
+  static constexpr auto targets = []() {
+    std::array<std::size_t, 16> result{};
+    for (auto& t : result) t = no_index;
+    constexpr auto n = Metadata::data.nodes[Node];
+    for (std::size_t i = 0; i < n.edge_count; ++i) {
+      result[i] = Metadata::data.edges[n.edge_begin + i].child;
+    }
+    return result;
+  }();
 };
 
 // Cache child indexing once per key schema/node, not once per callable tuple.
@@ -427,11 +463,30 @@ META_MATCH_ALWAYS_INLINE auto dispatch_node(std::string_view c, Tuple& a) -> boo
     constexpr auto index = Metadata::data.order[n.begin];
     constexpr auto expected = Metadata::keys[index];
     // Discriminating bytes only select a candidate; they never prove equality.
-    if (c != expected) {
-      return false;
+    // Exact length is already established by dispatch_length.
+    if constexpr (expected.size() > 0) {
+      if (std::memcmp(c.data(), expected.data(), expected.size()) != 0) {
+        return false;
+      }
     }
     std::get<index>(a)();
     return true;
+  } else if constexpr (n.edge_count <= 16) {
+    using edges = small_node_edges<Metadata, Node>;
+    const unsigned int byte = static_cast<unsigned char>(c[n.position]);
+#define META_MATCH_DETAIL_SMALL_CHILD(I)                              \
+    case edges::bytes[I]: {                                           \
+      if constexpr (edges::targets[I] != no_index) {                  \
+        return dispatch_node<Metadata, edges::targets[I]>(c, a);      \
+      } else {                                                        \
+        return false;                                                 \
+      }                                                               \
+    }
+    switch (byte) {
+      META_MATCH_DETAIL_16(META_MATCH_DETAIL_SMALL_CHILD, 0)
+    }
+#undef META_MATCH_DETAIL_SMALL_CHILD
+    return false;
   } else {
     // Entry is reachable only through an exact-length partition. n.position
     // is strictly below that length; no terminator or out-of-bounds load.
@@ -469,6 +524,25 @@ META_MATCH_ALWAYS_INLINE auto dispatch_long_length(
 
 template <class Metadata, class Tuple>
 META_MATCH_ALWAYS_INLINE auto dispatch_length(std::string_view c, Tuple& a) -> bool {
+  constexpr std::size_t count = Metadata::data.length_count;
+  if constexpr (count == 0) {
+    return false;
+  } else if constexpr (count == 1) {
+    if (c.size() != Metadata::data.lengths[0].length) {
+      return false;
+    }
+    return dispatch_node<Metadata, Metadata::data.lengths[0].root>(c, a);
+  } else if constexpr (count <= 16) {
+    return [&]<std::size_t... I>(std::index_sequence<I...>) -> bool {
+      bool matched = false;
+      (void)((c.size() == Metadata::data.lengths[I].length &&
+              ((matched = dispatch_node<Metadata,
+                                        Metadata::data.lengths[I].root>(c, a)),
+               true)) ||
+             ...);
+      return matched;
+    }(std::make_index_sequence<count>{});
+  } else {
 #define META_MATCH_DETAIL_LENGTH(L)                                    \
   case L: {                                                           \
     constexpr auto root = Metadata::common_lengths[L];                 \
@@ -478,17 +552,18 @@ META_MATCH_ALWAYS_INLINE auto dispatch_length(std::string_view c, Tuple& a) -> b
       return false;                                                   \
     }                                                                 \
   }
-  switch (c.size()) {
-    META_MATCH_DETAIL_16(META_MATCH_DETAIL_LENGTH, 0)
-    META_MATCH_DETAIL_16(META_MATCH_DETAIL_LENGTH, 16)
-    META_MATCH_DETAIL_16(META_MATCH_DETAIL_LENGTH, 32)
-    META_MATCH_DETAIL_16(META_MATCH_DETAIL_LENGTH, 48)
-    META_MATCH_DETAIL_LENGTH(64)
-    default:
-      return dispatch_long_length<Metadata>(
-          c, a, std::make_index_sequence<Metadata::data.length_count>{});
-  }
+    switch (c.size()) {
+      META_MATCH_DETAIL_16(META_MATCH_DETAIL_LENGTH, 0)
+      META_MATCH_DETAIL_16(META_MATCH_DETAIL_LENGTH, 16)
+      META_MATCH_DETAIL_16(META_MATCH_DETAIL_LENGTH, 32)
+      META_MATCH_DETAIL_16(META_MATCH_DETAIL_LENGTH, 48)
+      META_MATCH_DETAIL_LENGTH(64)
+      default:
+        return dispatch_long_length<Metadata>(
+            c, a, std::make_index_sequence<Metadata::data.length_count>{});
+    }
 #undef META_MATCH_DETAIL_LENGTH
+  }
 }
 
 // The documented Handler invariant needs no view comparison per callable type.
@@ -766,21 +841,15 @@ META_MATCH_ALWAYS_INLINE auto dispatch_canonical(std::string_view c, std::tuple<
     // leaves compare the complete view and terminals prove every prior byte.
     return dispatch_prefix<metadata, 0, metadata::prefix_indices>(c, a);
   } else {
-#define META_MATCH_DETAIL_FIRST(C)                                     \
-    case C: {                                                         \
-      if constexpr (!metadata::data.first_bytes[C]) {                  \
-        return false;                                                 \
-      }                                                               \
-      break;                                                          \
-    }
     // Preserve cheap first-byte rejection without duplicating length dispatch
-    // in each allowed case. Empty input bypasses the prefilter without a load.
+    // or expanding a 256-case switch. Empty input bypasses the prefilter.
     if (!c.empty()) {
-      switch (static_cast<unsigned char>(c[0])) {
-        META_MATCH_DETAIL_BYTES(META_MATCH_DETAIL_FIRST)
+      const auto b = static_cast<unsigned char>(c[0]);
+      if (((metadata::first_byte_mask[b >> 6] >> (b & 63)) &
+           std::uint64_t{1}) == 0) {
+        return false;
       }
     }
-#undef META_MATCH_DETAIL_FIRST
     return dispatch_length<metadata>(c, a);
   }
 }
