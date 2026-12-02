@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="970" height="650" viewBox="0 0 970 650"><rect width="970" height="650" fill="white"/><g font-family="system-ui,sans-serif" fill="#1d2d39">
+<title>Object compilation by key set and number of handler packs</title>
+<text x="22" y="29" font-size="19" font-weight="600">Compile time per translation unit (seconds)</text>
+<rect x="666" y="15" width="14" height="12" fill="#1a6984"/><text x="686" y="27" font-size="14">meta_match</text>
+<rect x="796" y="15" width="14" height="12" fill="#b4542b"/><text x="816" y="27" font-size="14">Glaze</text>
+<text x="203" y="58" font-weight="600">1 handler pack</text>
+<line x1="203.0" y1="76" x2="203.0" y2="590" stroke="#e0e5e8"/><text x="203.0" y="610" text-anchor="middle" font-size="12">0</text>
+<line x1="283.25" y1="76" x2="283.25" y2="590" stroke="#e0e5e8"/><text x="283.25" y="610" text-anchor="middle" font-size="12">1</text>
+<line x1="363.5" y1="76" x2="363.5" y2="590" stroke="#e0e5e8"/><text x="363.5" y="610" text-anchor="middle" font-size="12">2</text>
+<line x1="443.75" y1="76" x2="443.75" y2="590" stroke="#e0e5e8"/><text x="443.75" y="610" text-anchor="middle" font-size="12">3</text>
+<line x1="524.0" y1="76" x2="524.0" y2="590" stroke="#e0e5e8"/><text x="524.0" y="610" text-anchor="middle" font-size="12">4</text>
+<text x="590" y="58" font-weight="600">4 handler packs</text>
+<line x1="590.0" y1="76" x2="590.0" y2="590" stroke="#e0e5e8"/><text x="590.0" y="610" text-anchor="middle" font-size="12">0</text>
+<line x1="670.25" y1="76" x2="670.25" y2="590" stroke="#e0e5e8"/><text x="670.25" y="610" text-anchor="middle" font-size="12">1</text>
+<line x1="750.5" y1="76" x2="750.5" y2="590" stroke="#e0e5e8"/><text x="750.5" y="610" text-anchor="middle" font-size="12">2</text>
+<line x1="830.75" y1="76" x2="830.75" y2="590" stroke="#e0e5e8"/><text x="830.75" y="610" text-anchor="middle" font-size="12">3</text>
+<line x1="911.0" y1="76" x2="911.0" y2="590" stroke="#e0e5e8"/><text x="911.0" y="610" text-anchor="middle" font-size="12">4</text>
+<text x="15" y="92" font-family="monospace" font-size="12">HTTP_METHODS_10</text>
+<rect x="203" y="82" width="13.97" height="8" fill="#1a6984"><title>0.174 s</title></rect>
+<rect x="203" y="92" width="51.81" height="8" fill="#b4542b"><title>0.646 s</title></rect>
+<rect x="590" y="82" width="17.43" height="8" fill="#1a6984"><title>0.217 s</title></rect>
+<rect x="590" y="92" width="53.42" height="8" fill="#b4542b"><title>0.666 s</title></rect>
+<text x="15" y="124" font-family="monospace" font-size="12">JSON_FIELDS_10</text>
+<rect x="203" y="114" width="14.36" height="8" fill="#1a6984"><title>0.179 s</title></rect>
+<rect x="203" y="124" width="50.10" height="8" fill="#b4542b"><title>0.624 s</title></rect>
+<rect x="590" y="114" width="20.43" height="8" fill="#1a6984"><title>0.255 s</title></rect>
+<rect x="590" y="124" width="53.79" height="8" fill="#b4542b"><title>0.670 s</title></rect>
+<text x="15" y="156" font-family="monospace" font-size="12">PREFIX_FAMILY_10</text>
+<rect x="203" y="146" width="14.11" height="8" fill="#1a6984"><title>0.176 s</title></rect>
+<rect x="203" y="156" width="50.12" height="8" fill="#b4542b"><title>0.625 s</title></rect>
+<rect x="590" y="146" width="17.90" height="8" fill="#1a6984"><title>0.223 s</title></rect>
+<rect x="590" y="156" width="53.78" height="8" fill="#b4542b"><title>0.670 s</title></rect>
+<text x="15" y="188" font-family="monospace" font-size="12">FIRST_BYTE_DISTINCT_10</text>
+<rect x="203" y="178" width="15.99" height="8" fill="#1a6984"><title>0.199 s</title></rect>
+<rect x="203" y="188" width="52.02" height="8" fill="#b4542b"><title>0.648 s</title></rect>
+<rect x="590" y="178" width="19.78" height="8" fill="#1a6984"><title>0.246 s</title></rect>
+<rect x="590" y="188" width="51.91" height="8" fill="#b4542b"><title>0.647 s</title></rect>
+<text x="15" y="220" font-family="monospace" font-size="12">TAIL_DISTINCT_10</text>
+<rect x="203" y="210" width="15.70" height="8" fill="#1a6984"><title>0.196 s</title></rect>
+<rect x="203" y="220" width="55.15" height="8" fill="#b4542b"><title>0.687 s</title></rect>
+<rect x="590" y="210" width="18.84" height="8" fill="#1a6984"><title>0.235 s</title></rect>
+<rect x="590" y="220" width="53.84" height="8" fill="#b4542b"><title>0.671 s</title></rect>
+<text x="15" y="252" font-family="monospace" font-size="12">HTTP_HEADERS_50</text>
+<rect x="203" y="242" width="24.04" height="8" fill="#1a6984"><title>0.300 s</title></rect>
+<rect x="203" y="252" width="58.70" height="8" fill="#b4542b"><title>0.731 s</title></rect>
+<rect x="590" y="242" width="48.51" height="8" fill="#1a6984"><title>0.604 s</title></rect>
+<rect x="590" y="252" width="71.67" height="8" fill="#b4542b"><title>0.893 s</title></rect>
+<text x="15" y="284" font-family="monospace" font-size="12">HASH_PREFIX_4byte_255</text>
+<rect x="203" y="274" width="88.73" height="8" fill="#1a6984"><title>1.106 s</title></rect>
+<rect x="203" y="284" width="82.28" height="8" fill="#b4542b"><title>1.025 s</title></rect>
+<rect x="590" y="274" width="243.51" height="8" fill="#1a6984"><title>3.034 s</title></rect>
+<rect x="590" y="284" width="145.18" height="8" fill="#b4542b"><title>1.809 s</title></rect>
+<text x="15" y="316" font-family="monospace" font-size="12">words3</text>
+<rect x="203" y="306" width="13.00" height="8" fill="#1a6984"><title>0.162 s</title></rect>
+<text x="205" y="323" font-size="10" fill="#b4542b">invalid plan</text>
+<rect x="590" y="306" width="14.55" height="8" fill="#1a6984"><title>0.181 s</title></rect>
+<text x="592" y="323" font-size="10" fill="#b4542b">invalid plan</text>
+<text x="15" y="348" font-family="monospace" font-size="12">ascii7_24</text>
+<rect x="203" y="338" width="17.36" height="8" fill="#1a6984"><title>0.216 s</title></rect>
+<rect x="203" y="348" width="52.76" height="8" fill="#b4542b"><title>0.657 s</title></rect>
+<rect x="590" y="338" width="25.96" height="8" fill="#1a6984"><title>0.323 s</title></rect>
+<rect x="590" y="348" width="59.51" height="8" fill="#b4542b"><title>0.742 s</title></rect>
+<text x="15" y="380" font-family="monospace" font-size="12">lengths16</text>
+<rect x="203" y="370" width="15.43" height="8" fill="#1a6984"><title>0.192 s</title></rect>
+<rect x="203" y="380" width="55.65" height="8" fill="#b4542b"><title>0.693 s</title></rect>
+<rect x="590" y="370" width="21.54" height="8" fill="#1a6984"><title>0.268 s</title></rect>
+<rect x="590" y="380" width="56.92" height="8" fill="#b4542b"><title>0.709 s</title></rect>
+<text x="15" y="412" font-family="monospace" font-size="12">lengths70</text>
+<rect x="203" y="402" width="33.64" height="8" fill="#1a6984"><title>0.419 s</title></rect>
+<rect x="203" y="412" width="56.57" height="8" fill="#b4542b"><title>0.705 s</title></rect>
+<rect x="590" y="402" width="71.12" height="8" fill="#1a6984"><title>0.886 s</title></rect>
+<rect x="590" y="412" width="76.75" height="8" fill="#b4542b"><title>0.956 s</title></rect>
+<text x="15" y="444" font-family="monospace" font-size="12">clustered16</text>
+<rect x="203" y="434" width="15.38" height="8" fill="#1a6984"><title>0.192 s</title></rect>
+<rect x="203" y="444" width="52.81" height="8" fill="#b4542b"><title>0.658 s</title></rect>
+<rect x="590" y="434" width="24.62" height="8" fill="#1a6984"><title>0.307 s</title></rect>
+<rect x="590" y="444" width="64.02" height="8" fill="#b4542b"><title>0.798 s</title></rect>
+<text x="15" y="476" font-family="monospace" font-size="12">uint32_16</text>
+<rect x="203" y="466" width="15.14" height="8" fill="#1a6984"><title>0.189 s</title></rect>
+<rect x="203" y="476" width="54.12" height="8" fill="#b4542b"><title>0.674 s</title></rect>
+<rect x="590" y="466" width="22.23" height="8" fill="#1a6984"><title>0.277 s</title></rect>
+<rect x="590" y="476" width="57.16" height="8" fill="#b4542b"><title>0.712 s</title></rect>
+<text x="15" y="508" font-family="monospace" font-size="12">uint32_32</text>
+<rect x="203" y="498" width="18.83" height="8" fill="#1a6984"><title>0.235 s</title></rect>
+<rect x="203" y="508" width="55.46" height="8" fill="#b4542b"><title>0.691 s</title></rect>
+<rect x="590" y="498" width="30.25" height="8" fill="#1a6984"><title>0.377 s</title></rect>
+<rect x="590" y="508" width="59.81" height="8" fill="#b4542b"><title>0.745 s</title></rect>
+<text x="15" y="540" font-family="monospace" font-size="12">uint32_128</text>
+<rect x="203" y="530" width="46.57" height="8" fill="#1a6984"><title>0.580 s</title></rect>
+<rect x="203" y="540" width="66.69" height="8" fill="#b4542b"><title>0.831 s</title></rect>
+<rect x="590" y="530" width="117.09" height="8" fill="#1a6984"><title>1.459 s</title></rect>
+<rect x="590" y="540" width="96.19" height="8" fill="#b4542b"><title>1.199 s</title></rect>
+<text x="15" y="572" font-family="monospace" font-size="12">uuid4_32</text>
+<rect x="203" y="562" width="18.69" height="8" fill="#1a6984"><title>0.233 s</title></rect>
+<rect x="203" y="572" width="57.25" height="8" fill="#b4542b"><title>0.713 s</title></rect>
+<rect x="590" y="562" width="33.19" height="8" fill="#1a6984"><title>0.414 s</title></rect>
+<rect x="590" y="572" width="66.69" height="8" fill="#b4542b"><title>0.831 s</title></rect>
+<text x="15" y="637" font-size="12">Apple Clang 21 · C++23 · -O3 · median of three fresh object builds, including headers</text></g></svg>
