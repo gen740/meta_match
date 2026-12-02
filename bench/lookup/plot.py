@@ -1,5 +1,6 @@
 """Render the runtime and compile-time medians in a comparison output directory."""
 import csv
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -10,14 +11,14 @@ def main(folder):
         rows = list(csv.DictReader(source))
     strategies = [s for s in ("meta", "glaze") if any(r["strategy"] == s for r in rows)]
     labels = {"meta": "meta_match", "glaze": "Glaze port"}
-    datasets = list(dict.fromkeys(r["dataset"] for r in rows))
+    datasets = json.loads((folder / "manifest.json").read_text())["fixtures"]
     commands = [
-        "set terminal svg size 1080,1050 font 'sans,13' noenhanced",
+        "set terminal svg size 1440,1200 font 'sans,13' noenhanced",
         "set output 'lookup.svg'",
         "set multiplot layout 3,1 margins 0.10,0.98,0.08,0.96 spacing 0.06,0.11",
         "set style data histograms", "set style histogram clustered gap 1",
         "set style fill solid border -1", "set boxwidth 0.9",
-        "set xtics rotate by -18", "set key top left horizontal",
+        "set xtics rotate by -35", "set key top left horizontal",
         "set grid ytics back lc rgb '#dddddd'", "set border 3",
         "set linetype 1 lc rgb '#236b8e'", "set linetype 2 lc rgb '#e69f00'",
         "set linetype 3 lc rgb '#537f52'",

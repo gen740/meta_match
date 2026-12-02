@@ -4,6 +4,14 @@ words5,full_flat
 ascii7_24,front_hash
 json10,unique_index
 prefix16,full_flat
+first_byte16,unique_index
+middle_byte16,unique_index
+last_byte16,unique_index
+lengths16,unique_index
+clustered16,full_flat
+http_headers16,unique_per_length
+uint32_16,front_hash
 uint32_32,front_hash
 uint32_128,front_hash
+uuid4_16,front_hash
 uuid4_32,front_hash

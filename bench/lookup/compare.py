@@ -24,14 +24,26 @@ MODES = ("hits", "hot", "mixed", "late", "longer", "quoted_mixed")
 def fixtures():
     rng = random.Random(27182)
     numbers = list(map(str, rng.sample(range(2**32), 128)))
+    ascii7 = ["".join(rng.choices("abcdefghijklmnopqrstuvwxyz0123456789", k=7)) for _ in range(24)]
+    uuids = [str(uuid.UUID(int=rng.getrandbits(128), version=4)) for _ in range(32)]
+    alphabet = "abcdefghijklmnop"
     return {
         "words3": ["restart", "rebuild", "rebuilt"],
         "words5": ["restart", "rebuild", "rebuilt", "minimum", "maximum"],
-        "ascii7_24": ["".join(rng.choices("abcdefghijklmnopqrstuvwxyz0123456789", k=7)) for _ in range(24)],
+        "ascii7_24": ascii7,
         "json10": "id name email created_at updated_at deleted_at status type version metadata".split(),
         "prefix16": [f"config.transport.outbound.option.{i:02d}" for i in range(16)],
-        "uint32_32": numbers[:32], "uint32_128": numbers,
-        "uuid4_32": [str(uuid.UUID(int=rng.getrandbits(128), version=4)) for _ in range(32)],
+        "first_byte16": [ch + "xxxxxxxx" for ch in alphabet],
+        "middle_byte16": ["xxxx" + ch + "xxxx" for ch in alphabet],
+        "last_byte16": ["xxxxxxxx" + ch for ch in alphabet],
+        "lengths16": ["x" * length for length in range(1, 17)],
+        "clustered16": [f"field.{group}.{item}" for group in "abcd" for item in "wxyz"],
+        "http_headers16": (
+            "accept accept-encoding accept-language authorization cache-control connection "
+            "content-encoding content-length content-type date etag host location server user-agent vary"
+        ).split(),
+        "uint32_16": numbers[:16], "uint32_32": numbers[:32], "uint32_128": numbers,
+        "uuid4_16": uuids[:16], "uuid4_32": uuids,
     }
 
 
