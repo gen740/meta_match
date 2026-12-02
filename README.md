@@ -38,11 +38,13 @@ key-planning specialization, though handler code still needs code generation.
 
 ### Compressed trie and bounded input
 
-The planner follows the ordered key bytes and skips common stretches between
-branches. A node records the next split position, any key ending there, and
-the original indices for each outgoing byte. Up to 16 outgoing bytes use
-comparisons; wider nodes use a switch. A leaf verifies the complete spelling,
-including bytes skipped during traversal. Planning uses only the ordered keys.
+The planner sorts key indices once, checks adjacent keys for duplicates, and
+builds the compressed trie in one constant evaluation. Each node's children
+occupy consecutive slots. The first and last key in a sorted range determine
+its common prefix, so the planner can skip directly to the next split.
+Terminals store the original declaration index. At runtime, up to 16 outgoing
+bytes use comparisons and wider nodes use a switch. A leaf verifies the full
+spelling, including bytes skipped during traversal.
 The header contains the implementation and requires only the C++20 standard library.
 
 `match` checks the entire supplied view. For a reader positioned just after

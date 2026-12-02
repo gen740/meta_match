@@ -179,7 +179,7 @@ struct terminated_key {
 
 // Sort indices so large schemas also fit ordinary constexpr evaluation budgets.
 template <std::size_t count>
-consteval auto unique_views(const std::array<std::string_view, count>& views) -> bool {
+consteval auto sorted_indices(const std::array<std::string_view, count>& views) {
   std::array<std::size_t, count> order{};
   std::array<std::size_t, count> scratch{};
   for (std::size_t i = 0; i < count; ++i) {
@@ -206,12 +206,65 @@ consteval auto unique_views(const std::array<std::string_view, count>& views) ->
     }
     width *= 2;
   }
+  return order;
+}
+
+template <std::size_t count>
+consteval auto unique_views(const std::array<std::string_view, count>& views,
+                            const std::array<std::size_t, count>& order) -> bool {
   for (std::size_t i = 1; i < count; ++i) {
     if (views[order[i - 1]] == views[order[i]]) {
       return false;
     }
   }
   return true;
+}
+
+// Children occupy consecutive slots in byte order. Each internal node separates
+// at least two outcomes (including a possible terminal), so 2*N slots suffice.
+struct trie_node {
+  std::size_t split_pos{};
+  std::size_t terminal = no_index;
+  std::size_t first_child{};
+  std::size_t child_count{};
+  unsigned char byte{};
+};
+
+template <std::size_t count>
+consteval auto make_trie(const std::array<std::string_view, count>& keys,
+                         const std::array<std::size_t, count>& order) {
+  constexpr auto capacity = count == 0 ? 1 : 2 * count;
+  std::array<trie_node, capacity> nodes{};
+  struct range { std::size_t begin, end; };
+  std::array<range, capacity> ranges{};
+  ranges[0] = {0, count};
+  std::size_t used = 1;
+  for (std::size_t i = 0; i < used; ++i) {
+    auto [begin, end] = ranges[i];
+    if (begin == end) continue;
+    auto& node = nodes[i];
+    const auto first = keys[order[begin]];
+    const auto last = keys[order[end - 1]];
+    if (end - begin == 1) {
+      node.terminal = order[begin];
+      continue;
+    }
+    // The endpoints of a sorted range give its common prefix.
+    auto& pos = node.split_pos;
+    while (pos < first.size() && first[pos] == last[pos]) ++pos;
+    if (pos == first.size()) node.terminal = order[begin++];
+    node.first_child = used;
+    while (begin < end) {
+      const auto start = begin;
+      const auto ch = keys[order[begin++]][pos];
+      while (begin < end && keys[order[begin]][pos] == ch) ++begin;
+      ranges[used] = {start, begin};
+      nodes[used].split_pos = pos + 1;
+      nodes[used++].byte = static_cast<unsigned char>(ch);
+    }
+    node.child_count = used - node.first_child;
+  }
+  return nodes;
 }
 
 // Neither metadata nor candidate sets depend on callable types.
@@ -222,91 +275,9 @@ struct key_metadata {
   template <char Terminator>
   static constexpr std::array<std::string_view, sizeof...(Keys)> terminated_keys{
       terminated_key<Keys, Terminator>::view()...};
-  static constexpr auto indices = [] {
-    std::array<std::size_t, sizeof...(Keys)> result{};
-    for (std::size_t i = 0; i < result.size(); ++i) result[i] = i;
-    return result;
-  }();
-  static constexpr bool unique = unique_views(keys);
-  static_assert(unique, "duplicated meta::match key");
-};
-
-// Compressed sequential-trie tables for the keys in Indices starting at N.
-// Skips single-branch common prefixes so shared prefixes (e.g. "user_*") jump
-// directly to the first distinguishing byte with zero extra branches/templates.
-template <class Metadata, std::size_t N, auto Indices>
-struct trie_node {
-  static constexpr std::size_t split_pos = [] {
-    std::size_t pos = N;
-    if constexpr (Indices.size() <= 1) return pos;
-    for (;;) {
-      bool has_terminal = false;
-      unsigned char first_byte = 0;
-      bool has_first = false;
-      bool differs = false;
-      for (auto index : Indices) {
-        const auto key = Metadata::keys[index];
-        if (key.size() == pos) {
-          has_terminal = true;
-          break;
-        }
-        const auto b = static_cast<unsigned char>(key[pos]);
-        if (!has_first) {
-          first_byte = b;
-          has_first = true;
-        } else if (b != first_byte) {
-          differs = true;
-          break;
-        }
-      }
-      if (has_terminal || differs || !has_first) return pos;
-      ++pos;
-    }
-  }();
-  static constexpr auto counts = [] {
-    std::array<std::size_t, 256> result{};
-    for (auto index : Indices) {
-      const auto key = Metadata::keys[index];
-      if (split_pos < key.size()) {
-        ++result[static_cast<unsigned char>(key[split_pos])];
-      }
-    }
-    return result;
-  }();
-  static constexpr auto terminal = [] {
-    for (auto index : Indices) {
-      if (Metadata::keys[index].size() == split_pos) return index;
-    }
-    return no_index;
-  }();
-  static constexpr std::size_t active_count = [] {
-    std::size_t count = 0;
-    for (std::size_t c = 0; c < 256; ++c) {
-      if (counts[c] != 0) ++count;
-    }
-    return count;
-  }();
-  static constexpr auto active_bytes = [] {
-    std::array<unsigned char, active_count> result{};
-    std::size_t out = 0;
-    for (std::size_t c = 0; c < 256; ++c) {
-      if (counts[c] != 0) result[out++] = static_cast<unsigned char>(c);
-    }
-    return result;
-  }();
-  template <unsigned char Byte>
-  static constexpr auto candidates = [] {
-    std::array<std::size_t, counts[Byte]> result{};
-    std::size_t out = 0;
-    for (auto index : Indices) {
-      const auto key = Metadata::keys[index];
-      if (split_pos < key.size() &&
-          static_cast<unsigned char>(key[split_pos]) == Byte) {
-        result[out++] = index;
-      }
-    }
-    return result;
-  }();
+  static constexpr auto order = sorted_indices(keys);
+  static_assert(unique_views(keys, order), "duplicated meta::match key");
+  static constexpr auto nodes = make_trie(keys, order);
 };
 
 // Full unsigned-byte source switches let the optimizer choose jump tables,
@@ -352,69 +323,44 @@ META_MATCH_ALWAYS_INLINE auto match_leaf_index(std::string_view input) noexcept
   return Index;
 }
 
-template <int Terminator, class Metadata, std::size_t N, auto Indices>
-META_MATCH_ALWAYS_INLINE auto find_index(std::string_view input) noexcept
-    -> std::size_t {
-  if constexpr (Indices.size() == 0) {
-    return no_index;
-  } else if constexpr (Indices.size() == 1) {
-    return match_leaf_index<Terminator, Metadata, Indices[0]>(input);
+template <int Terminator, class Metadata, std::size_t Index = 0>
+META_MATCH_ALWAYS_INLINE auto find_index(std::string_view input) noexcept -> std::size_t {
+  constexpr auto node = Metadata::nodes[Index];
+  if constexpr (node.child_count == 0) {
+    if constexpr (node.terminal == no_index) return no_index;
+    else return match_leaf_index<Terminator, Metadata, node.terminal>(input);
   } else {
-    using node = trie_node<Metadata, N, Indices>;
-    constexpr std::size_t pos = node::split_pos;
-    if constexpr (node::terminal != no_index) {
-      const bool at_end = [&]() META_MATCH_ALWAYS_INLINE_ATTR {
-        if constexpr (Terminator < 0) {
-          return input.size() == pos;
-        } else {
-          return input.size() > pos &&
-                 static_cast<unsigned char>(input[pos]) == Terminator;
-        }
-      }();
-      if (at_end) {
-        return match_leaf_index<Terminator, Metadata, node::terminal>(input);
+    constexpr auto pos = node.split_pos;
+    if constexpr (node.terminal != no_index) {
+      if constexpr (Terminator < 0) {
+        if (input.size() == pos)
+          return match_leaf_index<Terminator, Metadata, node.terminal>(input);
+      } else if (input.size() > pos && static_cast<unsigned char>(input[pos]) == Terminator) {
+        return match_leaf_index<Terminator, Metadata, node.terminal>(input);
       }
     }
     if (pos >= input.size()) return no_index;
-    const auto byte = static_cast<unsigned char>(input[pos]);
-    if constexpr (node::active_count <= 16) {
-      return
-          [&]<std::size_t... I>(
-              std::index_sequence<I...>) META_MATCH_ALWAYS_INLINE_ATTR -> std::size_t {
-            std::size_t found = no_index;
-            (void)((byte == node::active_bytes[I] &&
-                    ((found = [&]() META_MATCH_ALWAYS_INLINE_ATTR -> std::size_t {
-                       constexpr auto next =
-                           node::template candidates<node::active_bytes[I]>;
-                       if constexpr (next.size() == 1) {
-                         return match_leaf_index<Terminator, Metadata, next[0]>(
-                             input);
-                       } else {
-                         return find_index<Terminator, Metadata, pos + 1, next>(
-                             input);
-                       }
-                     }()),
-                     true)) ||
-                   ...);
-            return found;
-          }(std::make_index_sequence<node::active_count>{});
+    const unsigned byte = static_cast<unsigned char>(input[pos]);
+    if constexpr (node.child_count <= 16) {
+      return [&]<std::size_t... I>(std::index_sequence<I...>) META_MATCH_ALWAYS_INLINE_ATTR {
+        auto found = no_index;
+        (void)((byte == Metadata::nodes[node.first_child + I].byte &&
+                ((found = find_index<Terminator, Metadata, node.first_child + I>(input)), true)) || ...);
+        return found;
+      }(std::make_index_sequence<node.child_count>{});
     } else {
-#define META_MATCH_BRANCH(C)                                            \
-  case C: {                                                            \
-    if constexpr (node::counts[C] != 0) {                              \
-      constexpr auto next = node::template candidates<C>;              \
-      if constexpr (next.size() == 1) {                                \
-        return match_leaf_index<Terminator, Metadata, next[0]>(input); \
-      } else {                                                         \
-        return find_index<Terminator, Metadata, pos + 1, next>(input); \
-      }                                                                \
-    }                                                                  \
-    return no_index;                                                   \
-  }
-      switch (byte) { META_MATCH_DETAIL_BYTES(META_MATCH_BRANCH) }
-#undef META_MATCH_BRANCH
-      return no_index;
+      // Padding only supplies distinct switch labels outside the byte domain.
+      // Each populated label dispatches directly to its compile-time child.
+#define META_MATCH_EDGE(I)                                                               \
+  case ((I) < node.child_count ? unsigned(Metadata::nodes[node.first_child + (I)].byte)  \
+                               : 256u + (I)):                                            \
+    if constexpr ((I) < node.child_count)                                                \
+      return find_index<Terminator, Metadata, node.first_child + (I)>(input);            \
+    break;
+      switch (byte) { META_MATCH_DETAIL_BYTES(META_MATCH_EDGE) }
+#undef META_MATCH_EDGE
     }
+    return no_index;
   }
 }
 
@@ -481,8 +427,8 @@ consteval auto has_literal_byte() -> bool {
 
 template <class... Entries>
 consteval auto compatibility_unique() -> bool {
-  return unique_views(std::array<std::string_view, sizeof...(Entries)>{
-      std::remove_cvref_t<Entries>::view()...});
+  constexpr std::array<std::string_view, sizeof...(Entries)> views{std::remove_cvref_t<Entries>::view()...};
+  return unique_views(views, sorted_indices(views));
 }
 
 template <class Tuple, std::size_t Index>
@@ -580,7 +526,7 @@ META_MATCH_ALWAYS_INLINE auto dispatch_canonical(std::string_view input,
                                                  std::tuple<Entries...>& handlers) -> bool {
   using metadata = key_metadata<std::remove_cvref_t<Entries>::literal()...>;
   no_commit commit;
-  const auto index = find_index<-1, metadata, 0, metadata::indices>(input);
+  const auto index = find_index<-1, metadata>(input);
   return invoke_index<metadata>(index, handlers, commit, std::index_sequence_for<Entries...>{});
 }
 
@@ -638,8 +584,7 @@ META_MATCH_ALWAYS_INLINE auto match_terminated(
     Commit commit) -> bool {
   using metadata = detail::key_metadata<Keys...>;
   const std::size_t idx =
-      detail::find_index<static_cast<unsigned char>(Terminator), metadata, 0,
-                         metadata::indices>(input);
+      detail::find_index<static_cast<unsigned char>(Terminator), metadata>(input);
   return detail::invoke_index<metadata>(
       idx, handlers, commit, std::make_index_sequence<sizeof...(Keys)>{});
 }

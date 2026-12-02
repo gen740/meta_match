@@ -9,10 +9,10 @@ import sys
 def main(folder):
     with (folder / "summary.csv").open() as source:
         rows = list(csv.DictReader(source))
-    strategies = [s for s in ("meta", "glaze") if any(r["strategy"] == s for r in rows)]
+    strategies = [s for s in ("meta", "glaze", "previous") if any(r["strategy"] == s for r in rows)]
     manifest = json.loads((folder / "manifest.json").read_text())
     backend = "Glaze upstream" if manifest.get("glaze_backend") == "upstream" else "Glaze port"
-    labels = {"meta": "meta_match", "glaze": backend}
+    labels = {"meta": "meta_match", "glaze": backend, "previous": "meta_match (previous)"}
     datasets = manifest["fixtures"]
     commands = [
         "set terminal svg size 1440,1200 font 'sans,13' noenhanced",

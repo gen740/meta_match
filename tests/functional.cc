@@ -199,11 +199,11 @@ consteval auto all_bytes_key() {
   return meta_match::StringLiteral{value};
 }
 
-template<unsigned int Base, std::size_t... I>
+template<unsigned int Base, unsigned int Step = 1, std::size_t... I>
 void byte_group(std::index_sequence<I...>) {
   Log log;
   auto handlers = std::tuple{
-      make_handler<byte_key<Base + I>()>(Hit{&log, static_cast<int>(I)})...};
+      make_handler<byte_key<(Base + I * Step) % 256>()>(Hit{&log, static_cast<int>(I)})...};
   // Every possible byte against every group: hits and nearby misses.
   for (unsigned int b = 0; b < 256; ++b) {
     const char byte = static_cast<char>(b);
@@ -511,22 +511,22 @@ void prefix_policy_tests() {
   // Ended keys must not count as actual NUL-byte candidates.
   using Binary = PrefixMetadata<"\xff\0", "\0x\0", "", "\x01z", "\0", "\xff",
                                 "zaaa", "za", "\0x", "zaa", "\x80", "\x7f\0">;
-  using Root = meta_match::detail::trie_node<Binary, 0, Binary::indices>;
-  static_assert(Root::terminal == 2);
-  static_assert(Root::counts[0] == 3 && Root::counts[255] == 2);
-  static_assert(Root::candidates<0> == std::array<std::size_t, 3>{1, 4, 8});
-  static_assert(Root::candidates<255> == std::array<std::size_t, 2>{0, 5});
-  using Zero = meta_match::detail::trie_node<Binary, 1, Root::candidates<0>>;
-  static_assert(Zero::terminal == 4 && Zero::counts[0] == 0 && Zero::counts['x'] == 2);
-  using ZeroX = meta_match::detail::trie_node<Binary, 2, Zero::candidates<'x'>>;
-  static_assert(ZeroX::terminal == 8 && ZeroX::counts[0] == 1);
-  static_assert(ZeroX::candidates<0> == std::array<std::size_t, 1>{1});
+  constexpr auto& binary = Binary::nodes;
+  constexpr auto root = binary[0];
+  static_assert(root.terminal == 2 && root.child_count == 6);
+  constexpr auto zero = binary[root.first_child];
+  constexpr auto ff = binary[root.first_child + root.child_count - 1];
+  static_assert(zero.byte == 0 && zero.terminal == 4 && zero.child_count == 1);
+  static_assert(ff.byte == 255 && ff.terminal == 5 && ff.child_count == 1);
+  static_assert(binary[ff.first_child].byte == 0 && binary[ff.first_child].terminal == 0);
+  constexpr auto zero_x = binary[zero.first_child];
+  static_assert(zero_x.byte == 'x' && zero_x.terminal == 8 && zero_x.child_count == 1);
+  static_assert(binary[zero_x.first_child].byte == 0 && binary[zero_x.first_child].terminal == 1);
   using ASCII = PrefixMetadata<"z", "abcY", "", "abc", "abcX", "m-end">;
-  using A = meta_match::detail::trie_node<ASCII, 0, ASCII::indices>;
-  using AB = meta_match::detail::trie_node<ASCII, 1, A::candidates<'a'>>;
-  static_assert(AB::split_pos == 3 && AB::terminal == 3);
-  static_assert(AB::counts['X'] == 1 && AB::counts['Y'] == 1);
-  static_assert(AB::candidates<'X'> == std::array<std::size_t, 1>{4});
+  constexpr auto a = ASCII::nodes[ASCII::nodes[0].first_child];
+  static_assert(a.byte == 'a' && a.split_pos == 3 && a.terminal == 3 && a.child_count == 2);
+  static_assert(ASCII::nodes[a.first_child].byte == 'X' && ASCII::nodes[a.first_child].terminal == 4);
+  static_assert(ASCII::nodes[a.first_child + 1].byte == 'Y' && ASCII::nodes[a.first_child + 1].terminal == 1);
   std::cout << "compressed trie splits, terminals and original indices: covered\n";
 }
 #else
@@ -753,6 +753,8 @@ int main() {
   mutations(binary, log);
   guard_tests(binary, log);
   all_byte_groups(std::make_index_sequence<16>{});
+  // Cross the wide-switch threshold with sparse unsigned bytes and shuffled declaration order.
+  byte_group<255, 17>(std::make_index_sequence<17>{});
   exhaustive_small_inputs();
   callable_tests();
   helper_tests();

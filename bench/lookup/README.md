@@ -4,7 +4,7 @@ Compare the cost of mapping an unescaped JSON object field to its declaration in
 
 ## Which implementations are these?
 
-- [meta_match.hh](../../meta_match.hh) implements the compressed sequential trie used by HOSQ. It skips common prefixes, branches on the next distinguishing byte and verifies the leaf. Both the complete-view and terminated APIs are in the standalone header. The lookup and handler-selection code is adapted from [HOSQ at 7f58f17](https://github.com/CLI20-dev/hosq/blob/7f58f176a5efc3dcae98b8d8568ae6453ccea7a0/include/hosq/meta_match.hh). Large packs use sorted duplicate validation and bounded handler folds.
+- [meta_match.hh](../../meta_match.hh) implements the compressed sequential trie used by HOSQ. It skips common prefixes, branches on the next distinguishing byte and verifies the leaf. Both the complete-view and terminated APIs are in the standalone header. The lookup and handler-selection code is adapted from [HOSQ at 7f58f17](https://github.com/CLI20-dev/hosq/blob/7f58f176a5efc3dcae98b8d8568ae6453ccea7a0/include/hosq/meta_match.hh). The standalone planner reuses sorted key indices to build all node ranges in one constant evaluation. Large handler packs use bounded folds.
 - [glaze_lookup.hh](glaze_lookup.hh) is a benchmark-only, standalone C++23 port of Glaze's current sized-key dispatch as of the pinned revision. It retains the production planner, seed order, reserved bucket, table builder, length guards and specialized lookup paths. A fixed array replaces the reflection schema. It includes the upstream MIT notice in [LICENSE.glaze](LICENSE.glaze). The measured domain is 1–255 distinct fields. An invalid plan has no lookup time. [Upstream source](https://github.com/stephenberry/glaze/blob/bc55f19d8d55a62b7d491eb3cb79e8de63970f5f/include/glaze/core/reflect.hpp)
 
 The published run calls the pinned Glaze headers directly for both workloads. The field adapter follows the default JSON object hash branch: `decode_hash<JSON, ...>` selects a candidate, `visit` dispatches to its compile-time index, and `comparitor` checks the literal with its closing quote. The bounded adapter rejects an empty input before dispatch. Candidate verification requires room for a byte after the closing quote, as in Glaze's `decode_index`. A single distinguishing byte or a prefix hash can identify the candidate immediately. Length-dependent plans use Glaze's bounded quote search where needed. The standalone build includes the same unsized dispatch, visitor and comparison primitives in [glaze_unsized.hh](glaze_unsized.hh). [Object reader](https://github.com/stephenberry/glaze/blob/bc55f19d8d55a62b7d491eb3cb79e8de63970f5f/include/glaze/json/read.hpp#L315-L345) · [Hash dispatch](https://github.com/stephenberry/glaze/blob/bc55f19d8d55a62b7d491eb3cb79e8de63970f5f/include/glaze/core/reflect.hpp#L2540-L2787)
@@ -22,8 +22,11 @@ To reproduce the published run using upstream headers, supply a checkout at the 
 ```sh
 git clone https://github.com/stephenberry/glaze /tmp/glaze-lookup
 git -C /tmp/glaze-lookup checkout bc55f19d8d55a62b7d491eb3cb79e8de63970f5f
-python3 bench/lookup/compare.py --oracle /tmp/glaze-lookup --runs 5 --out /tmp/lookup-upstream
+git show c2cccc23d4567b62563c82be67baeb0496ddf9c6:meta_match.hh > /tmp/previous_meta_match.hh
+python3 bench/lookup/compare.py --oracle /tmp/glaze-lookup --previous-header /tmp/previous_meta_match.hh --runs 5 --out /tmp/lookup-upstream
 ```
+
+Pass `--previous-header` to measure an earlier single header alongside the current one with the same generated drivers, matched PCH controls and shuffled job order. The manifest records both hashes.
 
 With `--oracle`, the runner also checks the standalone plan, seed, offsets, candidate tables and sized lookup against upstream. A separate untimed test reads complete one-field objects through `glz::read_json`, verifies the assigned member or `unknown_key`, and checks the standalone field adapter's index and cursor for the same inputs. It exercises hits, prefixes, overlong keys and final-byte misses. Each timed strategy also checks its queries against linear equality before timing.
 
