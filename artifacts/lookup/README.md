@@ -2,30 +2,30 @@
 
 The Glaze columns use upstream Glaze headers at `bc55f19`. The Glaze comparison tables give **current meta_match / Glaze**. Runtime is ns per lookup, and compile time is incremental compiler wall time in ms above a paired precompiled-header control. Each value is the median of five sequential repetitions with Apple Clang 21.0.0 on arm64 macOS, C++23, `-O3`, no LTO. A dash marks an invalid Glaze hash plan.
 
-## Effect of changing the trie planner
+## Effect of prefix-table lookup
 
-Each pair below gives **previous / current meta_match**. The previous header is from [c2cccc2](https://github.com/gen740/meta_match/commit/c2cccc23d4567b62563c82be67baeb0496ddf9c6). Both headers ran in the same randomized measurement session as Glaze. The current planner reuses the declaration indices sorted for duplicate detection, computes each split from the endpoints of a sorted range, and records the children in one compile-time array.
+Each pair below gives **previous / current meta_match**. The previous header is from [fb6fa96](https://github.com/gen740/meta_match/commit/fb6fa96b552d99f31e716b712e5c89dfe5e5b627). Both headers ran in the same randomized measurement session as Glaze. The current header indexes suitable prefix bytes in one table and checks the spellings in the resulting bucket. It also commits the matched key length once before invoking the selected handler. These measurements include both changes. The [plans](plans.csv) record which datasets use the table.
 
-| Key set | Keys | Glaze plan | Field syntax only (ms) | Field O3 object (ms) | Sliced O3 object (ms) | Field all hits (ns) | Field 50% hits (ns) |
+| Key set | Keys | meta_match path | Field syntax only (ms) | Field O3 object (ms) | Sliced O3 object (ms) | Field all hits (ns) | Field 50% hits (ns) |
 |---|---:|---|---:|---:|---:|---:|---:|
-| words3 | 3 | invalid | 12.50 / 11.09 | 16.14 / 16.42 | 18.40 / 9.25 | 2.17 / 2.19 | 2.46 / 2.42 |
-| words5 | 5 | full_flat | 15.60 / 5.90 | 24.76 / 19.46 | 24.41 / 18.54 | 2.39 / 2.50 | 2.86 / 2.78 |
-| ascii7_24 | 24 | front_hash | 32.78 / 26.75 | 68.63 / 55.01 | 60.10 / 48.15 | 9.41 / 9.76 | 10.06 / 10.40 |
-| json10 | 10 | unique_index | 17.67 / 20.04 | 28.09 / 32.11 | 29.17 / 22.52 | 9.08 / 9.46 | 9.74 / 9.49 |
-| prefix16 | 16 | full_flat | 29.47 / 18.53 | 48.28 / 40.83 | 46.04 / 33.41 | 8.18 / 8.32 | 3.72 / 3.71 |
-| first_byte16 | 16 | unique_index | 24.90 / 21.03 | 36.32 / 33.54 | 35.35 / 35.02 | 9.91 / 9.62 | 9.73 / 10.12 |
-| middle_byte16 | 16 | unique_index | 23.78 / 20.91 | 38.90 / 43.95 | 36.00 / 35.38 | 10.01 / 10.13 | 9.81 / 10.23 |
-| last_byte16 | 16 | unique_index | 26.68 / 16.08 | 38.64 / 28.70 | 36.40 / 33.54 | 9.46 / 9.46 | 4.50 / 4.28 |
-| lengths16 | 16 | unique_index | 38.22 / 27.18 | 68.27 / 46.84 | 59.56 / 36.46 | 4.33 / 4.39 | 4.46 / 4.39 |
-| clustered16 | 16 | full_flat | 29.69 / 16.92 | 47.77 / 27.41 | 47.77 / 37.15 | 3.99 / 3.66 | 3.72 / 3.73 |
-| http_headers16 | 16 | unique_per_length | 29.92 / 20.62 | 55.67 / 39.77 | 42.78 / 40.92 | 3.32 / 3.57 | 4.11 / 4.11 |
-| uint32_16 | 16 | front_hash | 27.58 / 18.98 | 45.20 / 43.06 | 49.00 / 34.61 | 3.54 / 3.66 | 4.14 / 4.08 |
-| uint32_32 | 32 | front_hash | 56.89 / 36.22 | 101.47 / 75.49 | 96.08 / 71.53 | 4.06 / 3.95 | 4.78 / 4.70 |
-| uint32_128 | 128 | front_hash | 233.04 / 148.06 | 597.86 / 435.55 | 534.86 / 363.72 | 5.75 / 5.82 | 5.85 / 5.94 |
-| uuid4_16 | 16 | front_hash | 23.45 / 18.87 | 48.72 / 43.40 | 52.11 / 44.21 | 3.98 / 3.96 | 4.31 / 4.70 |
-| uuid4_32 | 32 | front_hash | 46.30 / 37.87 | 110.82 / 90.38 | 103.14 / 78.56 | 11.17 / 10.43 | 11.12 / 11.01 |
+| words3 | 3 | branches | 13.10 / 10.57 | 16.01 / 10.60 | 12.70 / 9.59 | 2.17 / 2.21 | 2.44 / 2.40 |
+| words5 | 5 | branches | 12.60 / 9.51 | 15.37 / 18.97 | 20.17 / 17.11 | 2.46 / 2.47 | 2.98 / 2.92 |
+| ascii7_24 | 24 | radix | 25.39 / 22.75 | 53.65 / 40.73 | 49.31 / 38.47 | 10.23 / 2.25 | 10.57 / 2.98 |
+| json10 | 10 | radix | 15.01 / 18.63 | 27.42 / 24.02 | 30.19 / 23.02 | 9.08 / 8.00 | 9.99 / 7.35 |
+| prefix16 | 16 | radix | 21.30 / 16.35 | 42.01 / 34.27 | 33.11 / 33.88 | 8.41 / 3.02 | 3.78 / 2.38 |
+| first_byte16 | 16 | radix | 20.53 / 26.65 | 32.89 / 35.11 | 29.93 / 28.88 | 9.73 / 1.65 | 9.96 / 2.63 |
+| middle_byte16 | 16 | radix | 17.36 / 23.99 | 33.97 / 33.51 | 38.10 / 33.03 | 10.32 / 1.68 | 10.60 / 2.53 |
+| last_byte16 | 16 | radix | 18.26 / 17.24 | 41.22 / 33.84 | 32.72 / 27.64 | 9.59 / 1.68 | 4.59 / 3.93 |
+| lengths16 | 16 | branches | 25.38 / 28.61 | 47.82 / 49.90 | 36.11 / 38.65 | 4.29 / 4.46 | 4.13 / 4.40 |
+| clustered16 | 16 | radix | 22.81 / 18.10 | 36.34 / 29.00 | 39.96 / 28.15 | 3.91 / 2.00 | 3.73 / 5.02 |
+| http_headers16 | 16 | branches | 19.93 / 20.48 | 40.04 / 40.73 | 43.83 / 46.48 | 3.49 / 3.60 | 4.19 / 3.97 |
+| uint32_16 | 16 | radix | 18.85 / 20.27 | 33.68 / 33.77 | 39.95 / 31.36 | 3.44 / 3.03 | 4.03 / 3.13 |
+| uint32_32 | 32 | radix | 32.43 / 30.20 | 74.29 / 54.01 | 71.16 / 53.57 | 4.15 / 3.01 | 4.59 / 3.57 |
+| uint32_128 | 128 | radix | 149.22 / 133.18 | 431.42 / 238.06 | 369.41 / 233.78 | 5.52 / 3.94 | 5.78 / 3.49 |
+| uuid4_16 | 16 | radix | 23.22 / 17.92 | 45.96 / 35.30 | 39.16 / 29.17 | 3.79 / 3.48 | 4.55 / 3.41 |
+| uuid4_32 | 32 | radix | 34.25 / 37.00 | 85.55 / 53.83 | 68.98 / 50.98 | 10.53 / 3.44 | 11.43 / 3.63 |
 
-For 128 decimal keys, field syntax checking fell from 233.04 to 148.06 ms and incremental O3 compilation fell from 597.86 to 435.55 ms. Field O3 compilation was lower in 13 of the 16 cases. The ten JSON field names took 32.11 ms versus 28.09 ms previously. Mixed field lookup for 128 decimal keys took 5.94 ns versus 5.85 ns previously. The [sample ranges](summary.csv) show the variation across the five repetitions.
+Twelve fixtures use the radix table. For 128 decimal keys the first three bytes index 900 slots, with at most three candidates per slot. The buckets occupy 1,800 bytes on the measured target. Incremental O3 compile time fell from 431.42 to 238.06 ms, and mixed field lookup from 5.78 to 3.49 ns. The four-by-four clustered fixture shows the effect of the query mix: all-hit lookup improved from 3.91 to 2.00 ns, while 50% hits took 5.02 ns versus 3.73 ns previously.
 
 ## Reading a field from the JSON cursor
 
@@ -33,22 +33,22 @@ Both implementations start immediately after the opening quote, return the verif
 
 | Key set | Keys | Glaze plan | All hits (ns) | 50% hits (ns) | Syntax only (ms) | O3 object (ms) |
 |---|---:|---|---:|---:|---:|---:|
-| words3 | 3 | invalid | 2.19 / — | 2.42 / — | 11.09 / — | 16.42 / — |
-| words5 | 5 | full_flat | 2.50 / 3.08 | 2.78 / 2.99 | 5.90 / 49.24 | 19.46 / 53.99 |
-| ascii7_24 | 24 | front_hash | 9.76 / 11.96 | 10.40 / 12.91 | 26.75 / 54.69 | 55.01 / 78.88 |
-| json10 | 10 | unique_index | 9.46 / 10.84 | 9.49 / 11.44 | 20.04 / 37.08 | 32.11 / 46.81 |
-| prefix16 | 16 | full_flat | 8.32 / 18.87 | 3.71 / 13.49 | 18.53 / 124.91 | 40.83 / 146.33 |
-| first_byte16 | 16 | unique_index | 9.62 / 10.83 | 10.12 / 11.40 | 21.03 / 48.96 | 33.54 / 64.04 |
-| middle_byte16 | 16 | unique_index | 10.13 / 10.94 | 10.23 / 11.27 | 20.91 / 48.68 | 43.95 / 65.87 |
-| last_byte16 | 16 | unique_index | 9.46 / 10.45 | 4.28 / 4.86 | 16.08 / 51.38 | 28.70 / 67.11 |
-| lengths16 | 16 | unique_index | 4.39 / 9.44 | 4.39 / 8.67 | 27.18 / 46.51 | 46.84 / 64.75 |
-| clustered16 | 16 | full_flat | 3.66 / 14.06 | 3.73 / 6.37 | 16.92 / 69.22 | 27.41 / 78.83 |
-| http_headers16 | 16 | unique_per_length | 3.57 / 10.75 | 4.11 / 10.93 | 20.62 / 65.54 | 39.77 / 80.40 |
-| uint32_16 | 16 | front_hash | 3.66 / 12.03 | 4.08 / 12.66 | 18.98 / 54.47 | 43.06 / 69.52 |
-| uint32_32 | 32 | front_hash | 3.95 / 12.68 | 4.70 / 12.84 | 36.22 / 70.80 | 75.49 / 88.12 |
-| uint32_128 | 128 | front_hash | 5.82 / 14.93 | 5.94 / 15.18 | 148.06 / 171.22 | 435.55 / 261.92 |
-| uuid4_16 | 16 | front_hash | 3.96 / 13.34 | 4.70 / 13.42 | 18.87 / 81.07 | 43.40 / 90.23 |
-| uuid4_32 | 32 | front_hash | 10.43 / 14.26 | 11.01 / 14.28 | 37.87 / 113.07 | 90.38 / 148.01 |
+| words3 | 3 | invalid | 2.21 / — | 2.40 / — | 10.57 / — | 10.60 / — |
+| words5 | 5 | full_flat | 2.47 / 3.09 | 2.92 / 3.12 | 9.51 / 45.25 | 18.97 / 60.51 |
+| ascii7_24 | 24 | front_hash | 2.25 / 12.33 | 2.98 / 13.59 | 22.75 / 58.43 | 40.73 / 77.92 |
+| json10 | 10 | unique_index | 8.00 / 10.79 | 7.35 / 11.60 | 18.63 / 35.69 | 24.02 / 52.28 |
+| prefix16 | 16 | full_flat | 3.02 / 18.86 | 2.38 / 13.82 | 16.35 / 126.04 | 34.27 / 147.68 |
+| first_byte16 | 16 | unique_index | 1.65 / 11.20 | 2.63 / 11.27 | 26.65 / 52.38 | 35.11 / 59.10 |
+| middle_byte16 | 16 | unique_index | 1.68 / 11.02 | 2.53 / 11.21 | 23.99 / 47.35 | 33.51 / 59.46 |
+| last_byte16 | 16 | unique_index | 1.68 / 10.63 | 3.93 / 5.07 | 17.24 / 50.97 | 33.84 / 60.85 |
+| lengths16 | 16 | unique_index | 4.46 / 9.66 | 4.40 / 9.06 | 28.61 / 46.25 | 49.90 / 62.91 |
+| clustered16 | 16 | full_flat | 2.00 / 13.81 | 5.02 / 6.70 | 18.10 / 73.00 | 29.00 / 86.75 |
+| http_headers16 | 16 | unique_per_length | 3.60 / 10.65 | 3.97 / 10.81 | 20.48 / 63.35 | 40.73 / 86.01 |
+| uint32_16 | 16 | front_hash | 3.03 / 12.05 | 3.13 / 13.30 | 20.27 / 55.73 | 33.77 / 65.50 |
+| uint32_32 | 32 | front_hash | 3.01 / 12.36 | 3.57 / 12.81 | 30.20 / 70.45 | 54.01 / 93.35 |
+| uint32_128 | 128 | front_hash | 3.94 / 14.40 | 3.49 / 14.94 | 133.18 / 176.66 | 238.06 / 270.86 |
+| uuid4_16 | 16 | front_hash | 3.48 / 13.81 | 3.41 / 13.86 | 17.92 / 83.88 | 35.30 / 98.54 |
+| uuid4_32 | 32 | front_hash | 3.44 / 13.97 | 3.63 / 14.14 | 37.00 / 114.53 | 53.83 / 150.83 |
 
 ![All-hit and mixed field lookup and object-field compilation](lookup.svg)
 
@@ -58,21 +58,21 @@ Each implementation receives a complete string view. Glaze uses its sized decode
 
 | Key set | Keys | Glaze plan | 50% hits (ns) | Syntax only (ms) | O3 object (ms) |
 |---|---:|---|---:|---:|---:|
-| words3 | 3 | invalid | 2.25 / — | 6.70 / — | 9.25 / — |
-| words5 | 5 | full_flat | 2.88 / 2.79 | 13.27 / 39.74 | 18.54 / 45.51 |
-| ascii7_24 | 24 | front_hash | 7.76 / 2.20 | 28.56 / 50.82 | 48.15 / 58.04 |
-| json10 | 10 | unique_index | 7.45 / 5.41 | 11.84 / 39.08 | 22.52 / 41.68 |
-| prefix16 | 16 | full_flat | 3.39 / 4.28 | 18.37 / 121.90 | 33.41 / 118.83 |
-| first_byte16 | 16 | unique_index | 7.61 / 2.17 | 20.10 / 44.56 | 35.02 / 46.07 |
-| middle_byte16 | 16 | unique_index | 7.66 / 2.23 | 20.62 / 43.93 | 35.38 / 49.96 |
-| last_byte16 | 16 | unique_index | 4.11 / 2.08 | 18.18 / 48.75 | 33.54 / 50.66 |
-| lengths16 | 16 | unique_index | 4.25 / 6.07 | 24.34 / 42.83 | 36.46 / 46.74 |
-| clustered16 | 16 | full_flat | 3.73 / 5.72 | 18.98 / 61.29 | 37.15 / 69.19 |
-| http_headers16 | 16 | unique_per_length | 3.53 / 5.74 | 21.89 / 53.09 | 40.92 / 55.24 |
-| uint32_16 | 16 | front_hash | 3.73 / 5.57 | 14.44 / 47.54 | 34.61 / 56.14 |
-| uint32_32 | 32 | front_hash | 4.61 / 6.12 | 32.44 / 53.83 | 71.53 / 66.01 |
-| uint32_128 | 128 | front_hash | 5.36 / 6.29 | 149.85 / 138.51 | 363.72 / 151.45 |
-| uuid4_16 | 16 | front_hash | 4.21 / 3.28 | 19.53 / 76.49 | 44.21 / 81.11 |
-| uuid4_32 | 32 | front_hash | 10.93 / 2.86 | 34.57 / 104.54 | 78.56 / 106.00 |
+| words3 | 3 | invalid | 2.21 / — | 18.19 / — | 9.59 / — |
+| words5 | 5 | full_flat | 3.01 / 2.89 | 11.34 / 47.32 | 17.11 / 50.74 |
+| ascii7_24 | 24 | front_hash | 2.90 / 2.31 | 21.98 / 50.58 | 38.47 / 53.92 |
+| json10 | 10 | unique_index | 5.90 / 5.59 | 15.80 / 39.74 | 23.02 / 42.61 |
+| prefix16 | 16 | full_flat | 5.25 / 4.07 | 16.17 / 120.32 | 33.88 / 131.58 |
+| first_byte16 | 16 | unique_index | 1.62 / 2.27 | 17.49 / 40.16 | 28.88 / 42.83 |
+| middle_byte16 | 16 | unique_index | 1.71 / 2.29 | 17.66 / 42.55 | 33.03 / 45.46 |
+| last_byte16 | 16 | unique_index | 2.02 / 2.12 | 18.23 / 49.87 | 27.64 / 57.95 |
+| lengths16 | 16 | unique_index | 4.40 / 6.13 | 21.12 / 37.59 | 38.65 / 44.59 |
+| clustered16 | 16 | full_flat | 2.03 / 5.89 | 19.15 / 62.47 | 28.15 / 71.13 |
+| http_headers16 | 16 | unique_per_length | 3.61 / 5.49 | 18.90 / 60.81 | 46.48 / 62.96 |
+| uint32_16 | 16 | front_hash | 2.89 / 5.73 | 16.92 / 51.14 | 31.36 / 54.99 |
+| uint32_32 | 32 | front_hash | 3.44 / 5.96 | 26.14 / 55.94 | 53.57 / 62.99 |
+| uint32_128 | 128 | front_hash | 3.01 / 7.05 | 143.89 / 135.12 | 233.78 / 148.41 |
+| uuid4_16 | 16 | front_hash | 3.69 / 3.02 | 18.56 / 70.76 | 29.17 / 77.19 |
+| uuid4_32 | 32 | front_hash | 3.92 / 3.14 | 30.67 / 114.47 | 50.98 / 112.62 |
 
 [All seven runtime modes and observed ranges](summary.csv) · [Individual samples](samples.csv) · [Compiler, hashes and exact keys](manifest.json) · [Method and reproduction](../../bench/lookup/README.md)

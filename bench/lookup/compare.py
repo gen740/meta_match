@@ -141,11 +141,13 @@ def main():
                 f'inline constexpr std::array<std::string_view, {len(keys)}> keys = {{{literals}}};\n'
                 f'inline constexpr std::size_t max_length = {max(map(len, keys))};\n')
             probe = folder / "plan.cc"
-            probe.write_text('#include "keys.hh"\n#include "plan.hh"\n')
+            probe.write_text('#include "keys.hh"\n#include "meta_match.hh"\n'
+                             f'using fixture_metadata = meta_match::detail::key_metadata<{literals}>;\n'
+                             '#include "plan.hh"\n')
             cmd = [*flags, probe, "-o", folder / "plan"]
             execute(cmd)
-            plan = execute([folder / "plan"])
-            plans.append((label, plan))
+            plan, *details = execute([folder / "plan"]).split(",")
+            plans.append((label, plan, *details))
             execute([*flags, "-I", folder, "-c", HERE / "runtime.cc", "-o", folder / "runtime.o"])
             for name in paths:
                 if name == "glaze" and plan == "invalid":
@@ -172,8 +174,10 @@ def main():
                         builds.append((label, name, prefix + phase, cmd, unit, control))
                         execute([*cmd, unit])
                         execute([*cmd, control])
-        (args.out / "plans.csv").write_text("dataset,glaze_plan\n" +
-                                            "".join(f"{k},{v}\n" for k, v in plans))
+        with (args.out / "plans.csv").open("w", newline="") as stream:
+            out = csv.writer(stream, lineterminator="\n")
+            out.writerow(["dataset", "glaze_plan", "meta_plan", "radix_slots", "max_candidates", "byte_positions"])
+            out.writerows(plans)
         rng = random.Random(20261202)
         with (args.out / "samples.csv").open("w", newline="") as out:
             rows = csv.writer(out, lineterminator="\n")

@@ -692,6 +692,50 @@ void cached_prefix_tests() {
   std::cout << "compressed trie: sparse ASCII/binary/terminals/bounds/legacy/callables covered\n";
 }
 
+// The two A keys collide in the prefix table. The longer spelling comes first
+// in declaration order, and contains the terminator used by the object reader.
+void radix_tests() {
+  Log log;
+  auto handlers = std::tuple{
+      make_handler<"A0000000\"x">(Hit{&log, 0}), make_handler<"G0000000">(Hit{&log, 1}),
+      make_handler<"A0000000">(Hit{&log, 2}), make_handler<"B0000000">(Hit{&log, 3}),
+      make_handler<"C0000000">(Hit{&log, 4}), make_handler<"D0000000">(Hit{&log, 5}),
+      make_handler<"E0000000">(Hit{&log, 6}), make_handler<"F0000000">(Hit{&log, 7})};
+#ifndef META_MATCH_TEST_NO_PREFIX_DETAILS
+  std::apply([]<class... H>(const H&...) {
+    using prefix = meta_match::detail::radix_prefix<PrefixMetadata<H::literal()...>>;
+    static_assert(prefix::enabled && prefix::plan.slots == 7 && prefix::largest == 2);
+  }, handlers);
+#endif
+  mutations(handlers, log);
+  guard_tests(handlers, log);
+  auto field = [&](std::string_view input, int expected) {
+    log = {};
+    std::size_t commits = 0;
+    const bool found = meta_match::match_terminated<'"'>(input, handlers, [&](std::size_t n) {
+      check(log.calls == 0 && ++commits == 1 && n == 8, "radix commits before the handler");
+    });
+    check(found == (expected >= 0) && log.id == expected && log.calls == int(found) &&
+          commits == std::size_t(found), "radix field identity and cursor commit");
+  };
+  auto exercise = [&](std::string_view input, int expected) {
+    field(input, expected);
+#ifdef MM_TEST_GUARD_PAGES
+    GuardBuffer buffer;
+    for (bool end : {false, true}) field(buffer.place(input, end), expected);
+#endif
+  };
+  exercise("A0000000\"x\"", 2);
+  exercise("G0000000\"", 1);
+  exercise("A0000000", -1);
+  exercise("A0000001\"", -1);
+  exercise("", -1);
+  log = {};
+  check(meta_match::match_terminated<'\0'>(std::string_view("A0000000\"x\0", 11), handlers,
+        [](std::size_t n) { check(n == 10, "radix long candidate length"); }) && log.id == 0,
+        "radix can select the longer candidate with a different terminator");
+}
+
 void terminated_tests() {
   int selected = -1;
   std::size_t committed = 0;
@@ -734,6 +778,7 @@ void terminated_tests() {
 } // namespace
 
 int main() {
+  radix_tests();
   terminated_tests();
   Log log;
   std::tuple<> empty;

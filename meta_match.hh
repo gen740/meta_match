@@ -24,6 +24,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <string_view>
 #include <tuple>
@@ -364,6 +365,137 @@ META_MATCH_ALWAYS_INLINE auto find_index(std::string_view input) noexcept -> std
   }
 }
 
+// Use a bounded radix table when a short prefix partitions the key set into
+// small buckets. All positions before the last digit are either indexed or
+// common to the whole schema, hence each bucket is contiguous in sorted order.
+struct radix_digit {
+  std::size_t pos{};
+  unsigned first{};
+  unsigned width{};
+};
+
+template <class Metadata>
+struct radix_prefix {
+  static constexpr auto& keys = Metadata::keys;
+  static constexpr auto count = keys.size();
+  struct layout {
+    std::array<radix_digit, 3> digits{};
+    std::size_t used{};
+    std::size_t slots{1};
+  };
+
+  static constexpr auto key_slot(const layout& plan, std::string_view key) noexcept -> std::size_t {
+    std::size_t slot = 0;
+    for (std::size_t d = 0; d < plan.used; ++d) {
+      const auto digit = plan.digits[d];
+      slot = slot * digit.width + (static_cast<unsigned char>(key[digit.pos]) - digit.first);
+    }
+    return slot;
+  }
+  static constexpr auto plan = [] {
+    layout result{};
+    // Keep small key sets on the generated branches. Bound both planner work
+    // and the number of slots independent of key length and alphabet.
+    if constexpr (count < 8) return result;
+    auto limit = keys.front().size();
+    for (auto key : keys) if (key.size() < limit) limit = key.size();
+    const auto budget = count >= 512 ? 4096 : 8 * count;
+    const auto start = Metadata::nodes[0].split_pos;
+    for (auto pos = start; pos < limit && pos - start < 16 && result.used < result.digits.size(); ++pos) {
+      unsigned lo = 255, hi = 0;
+      for (auto key : keys) {
+        const unsigned byte = static_cast<unsigned char>(key[pos]);
+        if (byte < lo) lo = byte;
+        if (byte > hi) hi = byte;
+      }
+      const auto width = hi - lo + 1;
+      if (width == 1) continue;
+      if (width > budget / result.slots) break;
+      result.digits[result.used++] = {pos, lo, width};
+      result.slots *= width;
+      // Stop as soon as all prefixes differ. Sorted neighbors suffice.
+      bool unique = true;
+      auto previous = key_slot(result, keys[Metadata::order[0]]);
+      for (std::size_t i = 1; i < count; ++i) {
+        const auto current = key_slot(result, keys[Metadata::order[i]]);
+        if (previous == current) {
+          unique = false;
+          break;
+        }
+        previous = current;
+      }
+      if (unique) break;
+    }
+    return result;
+  }();
+  using index_type = std::conditional_t<(count <= 255), std::uint8_t,
+                     std::conditional_t<(count <= 65535), std::uint16_t, std::size_t>>;
+  struct bucket { index_type first{}, size{}; };
+  static constexpr auto buckets = [] {
+    std::array<bucket, plan.slots> result{};
+    if constexpr (plan.used > 0) {
+      for (std::size_t i = 0; i < count; ++i) {
+        const auto key = keys[Metadata::order[i]];
+        auto& bucket = result[key_slot(plan, key)];
+        if (!bucket.size) bucket.first = static_cast<index_type>(i);
+        ++bucket.size;
+      }
+    }
+    return result;
+  }();
+  static constexpr auto largest = [] {
+    std::size_t result = 0;
+    for (auto bucket : buckets) if (bucket.size > result) result = bucket.size;
+    return result;
+  }();
+  static constexpr bool enabled = plan.used != 0 && largest <= 4;
+};
+
+template <int Terminator, class Metadata>
+META_MATCH_ALWAYS_INLINE auto radix_index(std::string_view input) noexcept -> std::size_t {
+  using prefix = radix_prefix<Metadata>;
+  constexpr auto plan = prefix::plan;
+  if constexpr (!prefix::enabled) {
+    return find_index<Terminator, Metadata>(input);
+  } else {
+    if (input.size() <= plan.digits[plan.used - 1].pos) return no_index;
+    std::size_t slot = 0;
+    for (std::size_t d = 0; d < plan.used; ++d) {
+      const auto digit = plan.digits[d];
+      const unsigned value = static_cast<unsigned char>(input[digit.pos]) - digit.first;
+      if (value >= digit.width) return no_index;
+      slot = slot * digit.width + value;
+    }
+    const auto bucket = prefix::buckets[slot];
+    constexpr auto& spellings = []() -> const auto& {
+      if constexpr (Terminator < 0) return Metadata::keys;
+      else return Metadata::template terminated_keys<static_cast<char>(Terminator)>;
+    }();
+    constexpr auto bounds = [&] {
+      auto lo = spellings.front().size(), hi = lo;
+      for (auto key : spellings) {
+        if (lo > key.size()) lo = key.size();
+        if (hi < key.size()) hi = key.size();
+      }
+      return std::pair{lo, hi};
+    }();
+    for (std::size_t i = 0; i < bucket.size; ++i) {
+      const auto index = Metadata::order[bucket.first + i];
+      const auto key = spellings[index];
+      const auto length = bounds.first == bounds.second ? bounds.first : key.size();
+      if (Terminator < 0 ? input.size() != length : input.size() < length) continue;
+      // Two bounded eight-byte loads cover every byte of an 8..16 byte key,
+      // even when the exact length is only known after reading the bucket.
+      constexpr std::size_t chunk = 8;
+      if constexpr (bounds.first != bounds.second && bounds.first >= chunk && bounds.second <= 2 * chunk) {
+        if (std::memcmp(input.data(), key.data(), chunk) == 0 &&
+            std::memcmp(input.data() + (length - chunk), key.data() + (length - chunk), chunk) == 0) return index;
+      } else if (std::memcmp(input.data(), key.data(), length) == 0) return index;
+    }
+    return no_index;
+  }
+}
+
 template <class Metadata, std::size_t Begin = 0, class Commit, class Tuple, std::size_t... I>
 META_MATCH_ALWAYS_INLINE auto invoke_index(std::size_t idx, Tuple& handlers,
                                      Commit& commit, std::index_sequence<I...>)
@@ -377,9 +509,8 @@ META_MATCH_ALWAYS_INLINE auto invoke_index(std::size_t idx, Tuple& handlers,
     return invoke_index<Metadata, Begin + half>(
         idx, handlers, commit, std::make_index_sequence<sizeof...(I) - half>{});
   } else {
-    (void)((idx == Begin + I &&
-            (commit(Metadata::keys[Begin + I].size()), std::get<Begin + I>(handlers)(), true)) ||
-           ...);
+    commit(Metadata::keys[idx].size());
+    (void)((idx == Begin + I && (std::get<Begin + I>(handlers)(), true)) || ...);
     return true;
   }
 }
@@ -526,7 +657,7 @@ META_MATCH_ALWAYS_INLINE auto dispatch_canonical(std::string_view input,
                                                  std::tuple<Entries...>& handlers) -> bool {
   using metadata = key_metadata<std::remove_cvref_t<Entries>::literal()...>;
   no_commit commit;
-  const auto index = find_index<-1, metadata>(input);
+  const auto index = radix_index<-1, metadata>(input);
   return invoke_index<metadata>(index, handlers, commit, std::index_sequence_for<Entries...>{});
 }
 
@@ -584,7 +715,7 @@ META_MATCH_ALWAYS_INLINE auto match_terminated(
     Commit commit) -> bool {
   using metadata = detail::key_metadata<Keys...>;
   const std::size_t idx =
-      detail::find_index<static_cast<unsigned char>(Terminator), metadata>(input);
+      detail::radix_index<static_cast<unsigned char>(Terminator), metadata>(input);
   return detail::invoke_index<metadata>(
       idx, handlers, commit, std::make_index_sequence<sizeof...(Keys)>{});
 }

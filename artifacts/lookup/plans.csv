@@ -1,17 +1,17 @@
-dataset,glaze_plan
-words3,invalid
-words5,full_flat
-ascii7_24,front_hash
-json10,unique_index
-prefix16,full_flat
-first_byte16,unique_index
-middle_byte16,unique_index
-last_byte16,unique_index
-lengths16,unique_index
-clustered16,full_flat
-http_headers16,unique_per_length
-uint32_16,front_hash
-uint32_32,front_hash
-uint32_128,front_hash
-uuid4_16,front_hash
-uuid4_32,front_hash
+dataset,glaze_plan,meta_plan,radix_slots,max_candidates,byte_positions
+words3,invalid,branches,0,0,
+words5,full_flat,branches,0,0,
+ascii7_24,front_hash,radix,73,4,0
+json10,unique_index,radix,20,1,0
+prefix16,full_flat,radix,20,1,33 34
+first_byte16,unique_index,radix,16,1,0
+middle_byte16,unique_index,radix,16,1,4
+last_byte16,unique_index,radix,16,1,8
+lengths16,unique_index,branches,0,0,
+clustered16,full_flat,radix,16,1,6 8
+http_headers16,unique_per_length,branches,0,0,
+uint32_16,front_hash,radix,63,2,0 1
+uint32_32,front_hash,radix,70,3,0 1
+uint32_128,front_hash,radix,900,3,0 1 2
+uuid4_16,front_hash,radix,54,3,0
+uuid4_32,front_hash,radix,55,4,0

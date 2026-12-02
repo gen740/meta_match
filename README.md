@@ -42,9 +42,21 @@ The planner sorts key indices once, checks adjacent keys for duplicates, and
 builds the compressed trie in one constant evaluation. Each node's children
 occupy consecutive slots. The first and last key in a sorted range determine
 its common prefix, so the planner can skip directly to the next split.
-Terminals store the original declaration index. At runtime, up to 16 outgoing
-bytes use comparisons and wider nodes use a switch. A leaf verifies the full
-spelling, including bytes skipped during traversal.
+Terminals store the original declaration index.
+
+For at least eight keys, the planner can combine up to three branching bytes
+into one radix-table index. For example, the 16 names `field.a.w` through
+`field.d.z` have four choices at byte 6 and four at byte 8. After checking
+those ranges, `(input[6] - 'a') * 4 + (input[8] - 'w')` indexes the 16 slots.
+Each occupied slot identifies a contiguous range of sorted candidates.
+Lookup verifies the complete spelling, including common bytes and the
+delimiter when requested. A slot may contain several keys.
+
+The planner considers the first 16 positions from the initial split and
+limits the table to the smaller of eight slots per key and 4,096 slots total.
+When no positions fit, or a slot would require more than four candidate
+checks, lookup follows the generated trie branches. Those use comparisons
+for up to 16 outgoing bytes and a switch for wider nodes.
 The header contains the implementation and requires only the C++20 standard library.
 
 `match` checks the entire supplied view. For a reader positioned just after
