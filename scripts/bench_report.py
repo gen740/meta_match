@@ -210,7 +210,7 @@ def environment(env_json: Path | None) -> dict[str, str]:
 def outside(path: Path) -> Path:
     path = path.absolute()  # Keep lexical /tmp for Nix on Darwin.
     if path.resolve() == ROOT or ROOT in path.resolve().parents:
-        raise ValueError('outputs must stay outside the repository; historical artifacts are read-only')
+        raise ValueError('temporary report outputs must stay outside the repository')
     return path
 
 

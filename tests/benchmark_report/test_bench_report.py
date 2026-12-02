@@ -213,8 +213,8 @@ class OfflineAndScheduling(unittest.TestCase):
         with self.assertRaises(ValueError):
             br.environment(path)
 
-    def test_repo_and_legacy_outputs_forbidden(self):
-        for path in (ROOT, ROOT / 'artifacts/bench_report', ROOT / 'artifacts/bench_report-v2'):
+    def test_repo_outputs_forbidden(self):
+        for path in (ROOT, ROOT / 'benchmarks', ROOT / 'benchmarks/compile.csv'):
             with self.assertRaisesRegex(ValueError, 'outside'):
                 br.outside(path)
         self.assertEqual(br.outside(self.out), self.out.absolute())
@@ -223,7 +223,7 @@ class OfflineAndScheduling(unittest.TestCase):
         link = self.out / 'link'
         link.symlink_to(ROOT, target_is_directory=True)
         with self.assertRaises(ValueError):
-            br.outside(link / 'artifacts/bench_report')
+            br.outside(link / 'benchmarks')
 
     def test_grant_required_and_slot_matched(self):
         args = argparse.Namespace(grant_file=None, slot=None)

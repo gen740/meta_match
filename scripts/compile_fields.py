@@ -5,13 +5,10 @@ import json
 from pathlib import Path
 import random
 import subprocess
-import sys
 import tempfile
 import time
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
-import compare
+import compare_headers as compare
 
 GLAZE_REVISION = "bc55f19d8d55a62b7d491eb3cb79e8de63970f5f"
 GLAZE_HEADERS = """#include <glaze/core/opts.hpp>

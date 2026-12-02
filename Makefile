@@ -130,7 +130,7 @@ compile-object: check-deps $(CT_DRIVERS) ct_keys.hh meta_match.hh
 compile-time: compile-syntax compile-object
 
 # ── assembly output ───────────────────────────────────────────
-ASM_DIR := artifacts/asm
+ASM_DIR := build/asm
 ASM_FLAGS := $(BASE_FLAGS) -S -fverbose-asm
 
 .PHONY: asm asm-ct clean-asm
@@ -161,4 +161,4 @@ clean-asm:
 clean:
 	rm -f example benchmark compile_commands.json
 	rm -f /tmp/_mm_meta.o /tmp/_mm_if.o /tmp/_mm_glaze.o
-	rm -rf artifacts/asm
+	rm -rf build/asm
