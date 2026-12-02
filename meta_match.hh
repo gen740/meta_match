@@ -62,9 +62,7 @@ struct StringLiteral {
 
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays, modernize-avoid-c-arrays)
   consteval StringLiteral(const char (&str)[N]) noexcept {
-    for (std::size_t i = 0; i < N; ++i) {
-      value[i] = str[i];
-    }
+    std::char_traits<char>::copy(value.data(), str, N);
   }
 
   /** String length excluding the null terminator (= N - 1). */
@@ -166,9 +164,9 @@ template <std::size_t N>
 consteval auto sorted_entries(const std::array<std::string_view, N>& keys) {
   std::array<entry, N> entries{};
   for (std::size_t i = 0; i < N; ++i) entries[i] = {keys[i], i};
-  std::sort(entries.begin(), entries.end(), [](entry a, entry b) {
+  std::sort(entries.begin(), entries.end(), [](const entry& a, const entry& b) {
     if (a.key.size() != b.key.size()) return a.key.size() < b.key.size();
-    return a.key < b.key;
+    return std::char_traits<char>::compare(a.key.data(), b.key.data(), a.key.size()) < 0;
   });
   return entries;
 }
@@ -239,7 +237,7 @@ struct schema {
   }();
   static constexpr auto entries = sorted_entries(keys);
   static constexpr bool unique = std::adjacent_find(entries.begin(), entries.end(),
-      [](entry a, entry b) { return a.key == b.key; }) == entries.end();
+      [](const entry& a, const entry& b) { return a.key == b.key; }) == entries.end();
 };
 
 // The first differing bit partitions sorted keys into two nonempty ranges.
