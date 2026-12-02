@@ -2,7 +2,7 @@
 # meta_match — Makefile
 # ============================================================
 # Targets
-#   make               → check-deps + example + benchmark
+#   make               → standalone example and regression suite
 #   make run-example   → run the usage demo
 #   make test          → dependency-free C++20 regression suite
 #   make bench         → run the runtime benchmark
@@ -48,12 +48,18 @@ CT_DRIVERS := _ct_meta.cc _ct_if.cc _ct_glaze.cc
 
 # ── targets ──────────────────────────────────────────────────
 
-.PHONY: all run-example bench bench-report \
+.PHONY: all legacy-all lookup-report run-example bench bench-report \
         compile-syntax compile-object compile-time \
         compile_commands.json \
         check-deps clean test
 
-all: check-deps example benchmark compile_commands.json
+all: example test
+
+legacy-all: check-deps example benchmark compile_commands.json
+
+LOOKUP_OUT ?= artifacts/lookup-run
+lookup-report:
+	python3 bench/lookup/compare.py --cxx "$(CXX)" --out "$(LOOKUP_OUT)"
 
 # Python invokes the compiler and owns all temporary build outputs.
 # Example: make test TEST_FLAGS="--sanitizers on"

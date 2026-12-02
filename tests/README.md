@@ -61,7 +61,7 @@ python3 -c 'import subprocess; subprocess.run(["make", "test"], check=True)'
   including cv/ref-qualified custom entries, ended-key versus actual-NUL byte
   handling, array-like literals, reordered const references, empty selections,
   and original-object/callable identity.
-- Final small cached PREFIX fixtures: deliberately shuffled sparse ASCII and
+- Compressed-trie fixtures: deliberately shuffled sparse ASCII and
   binary keys (empty, NUL, control, DEL, `0x80`, `0xff`), depth-three proof
   terminals and ordinary full-equality leaves. The same exact-identity oracle,
   exhaustive byte substitutions, mutations, random inputs, and protected pages
@@ -71,12 +71,9 @@ python3 -c 'import subprocess; subprocess.run(["make", "test"], check=True)'
   substitutions before the requested depth and protected-page short/empty views.
   Selected move-only and copy-tracked terminal/leaf routes cover value/reference,
   temporary and moved tuples, retained original state, and miss side effects.
-- Implementation-specific cached PREFIX assertions pin sparse-density selection
-  (including its strict threshold), 16/17-key and 16/17-byte boundaries, the
-  pairwise LCP=3/4 depth safeguard (including NUL), and rejection of sparse
-  groups sharing eight bytes. Cached counts, original-index children, and
-  terminal-versus-actual-NUL handling are checked directly. The rejected deep
-  schema also receives runtime oracle/mutation/protected-page coverage.
+- Trie metadata checks pin split positions, original-index child lists and the
+  distinction between an ended key and a NUL byte. Delimited matches also check
+  consumed length, callback order, missing terminators, and miss side effects.
 - POSIX protected pages before and after inputs (including nonterminated exact
   keys, short prefixes, wrong final bytes, and inaccessible-pointer empty views).
   Unsupported platforms report a skip and still run all portable tests.
@@ -86,25 +83,8 @@ python3 -c 'import subprocess; subprocess.run(["make", "test"], check=True)'
   distinct-key control and must emit a duplicate/uniqueness diagnostic even
   when its runtime lookup is unrelated to the duplicate.
 
-### Private policy assertions
-
-The cached PREFIX assertions intentionally reference `meta_match::detail` and
-are enabled by default for the final small cached PREFIX implementation. They
-ensure these fixtures really select that route rather than silently testing a
-fallback. They are regression checks for this policy, not additional public API
-requirements or performance measurements. Public results alone cannot prove
-that a root length-membership guard is absent.
-
-When checking a historical header or a deliberately different implementation,
-explicitly disable only these private assertions; all new public-contract tests
-still run:
-
-```sh
-CPPFLAGS="-DMETA_MATCH_TEST_NO_PREFIX_DETAILS" python3 scripts/test.py
-```
-
-Do not use this opt-out to certify preservation of the final cached PREFIX
-policy. The runner reports when the private assertions have been disabled.
+The private trie metadata checks can be omitted with
+`-DMETA_MATCH_TEST_NO_PREFIX_DETAILS` for comparisons with other internal layouts.
 
 The runner builds and executes `-O0` and `-O3 -DNDEBUG` with
 `-std=c++20 -pedantic-errors`. Checks do not use `assert` and remain active under

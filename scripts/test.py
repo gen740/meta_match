@@ -67,6 +67,10 @@ def run_suite(args, env, output):
                 "-o", str(executable)] + link_flags, env)
         command([executable], env)
 
+    wide = output / "wide"
+    command(compiler + flags + ["-O1", str(ROOT / "tests/wide.cc"), "-o", str(wide)] + link_flags, env)
+    command([wide], env)
+
     # A positive control for every negative fixture prevents missing includes,
     # unsupported syntax, etc. from masquerading as successful rejection.
     fixtures = sorted((ROOT / "tests").glob("duplicate_*.cc"))

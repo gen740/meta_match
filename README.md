@@ -1,7 +1,7 @@
 # MetaMatch
 
 `meta_match` is a header-only C++20 dispatcher for string keys known at compile
-time. It emits length/byte `switch` branches and calls the selected nullary
+time. It builds a compressed sequential byte trie and calls the selected nullary
 handler directly, without a runtime hash table or indirect handler table.
 
 For isolated compile and runtime costs across JSON, numeric, UUID and shared-prefix keys, see the [lookup comparison](bench/lookup/README.md).
@@ -36,57 +36,30 @@ literal's view. Other custom entries use the compatibility path below.
 Different callable tuples with the same ordered canonical keys reuse the
 key-planning specialization, though handler code still needs code generation.
 
-### General Length/Discriminator Route
+### Compressed trie and bounded input
 
-The general key-only planner partitions keys by exact length and selects
-discriminating byte positions within each partition. Selection favors more
-distinct byte values, with partition balance breaking ties; it need not walk a
-shared prefix one byte at a time. Plan construction is iterative, so a long
-shared prefix does not itself cause recursive constexpr traversal.
+The planner follows the ordered key bytes and skips common stretches between
+branches. A node records the next split position, any key ending there, and
+the original indices for each outgoing byte. Up to 16 outgoing bytes use
+comparisons; wider nodes use a switch. A leaf verifies the complete spelling,
+including bytes skipped during traversal. Planning uses only the ordered keys.
+The header contains the implementation and requires only the C++20 standard library.
 
-Its runtime path is:
+`match` checks the entire supplied view. For a reader positioned just after
+an opening quote, `match_terminated` checks the key and its closing quote in
+the same traversal:
 
-1. For nonempty input, reject a first byte absent from the nonempty keys.
-2. Select an exact-length partition. Lengths 0 through 64 use a switch; longer
-   key lengths use generated equality branches.
-3. Switch on the planned discriminator bytes to narrow the candidates.
-4. Verify the entire selected key with string equality, then invoke its stored
-   handler directly with `std::get<index>(handlers)()`.
+```cpp
+std::string_view tail = "help\":true";
+bool found = meta_match::match_terminated<'"'>(tail, handlers, [&](std::size_t n) {
+    tail.remove_prefix(n + 1);
+});
+// On a hit, tail is ":true" before the help handler runs.
+```
 
-Metadata guides code generation; dispatch does not interpret a runtime trie or
-scan a runtime candidate list. Discriminator bytes alone do not prove equality.
-Compiler decisions about jump tables, bit tests, comparisons and inlining depend
-on compiler, optimization flags and key set; source-level switches are not an
-assembly-shape or latency guarantee.
-
-### Bounded Cached-Prefix Route
-
-A small sparse canonical schema instead selects cached sequential-prefix
-routing when all of these conditions hold:
-
-- At most 16 keys, each at most 16 actual bytes long.
-- At least two distinct first bytes among nonempty keys, with their count
-  strictly less than two fifths of the inclusive minimum-to-maximum byte span.
-- No pair of keys at least four bytes long shares its first four actual bytes.
-
-These are route-selection bounds, not public limits on key count or length.
-Other canonical schemas use the general planner. Selection depends only on
-keys, not corpus names or callable types; it is a heuristic, not a claim that
-prefix routing is optimal for every selected schema.
-
-Counts and child candidates are cached by keys, depth and original tuple
-indices. Generated switches invoke the original stored handlers without making
-candidate subtuples. The pairwise restriction bounds prefix-node depths to
-zero through three; shared prefixes beyond that do not select this route.
-
-This route starts at depth zero without an upfront length-membership guard.
-Every node checks for exact terminal length before reading the next byte;
-recursion advances only after a readable byte has matched. Ordinary leaves
-compare the complete key. A terminal invokes only after all earlier actual
-bytes have matched and exact length has been established. Empty input therefore
-requires no byte load, and a proper prefix or extension cannot be accepted just
-because some routing bytes match. Duplicate-key validation applies before
-route selection.
+The callback receives the key length excluding the delimiter. A miss invokes
+neither callback. The terminated overload takes an lvalue tuple of `Handler`
+objects and matches raw bytes; JSON escape decoding belongs to the caller.
 
 ### Custom Entries and Legacy Calls
 
@@ -147,18 +120,13 @@ exception propagation, custom-entry and legacy helper compatibility, and
 protected-page boundary checks on supported POSIX platforms. Selected sparse
 ASCII/binary prefix fixtures cover terminal and full-equality leaf routes,
 unsupported input lengths, original-handler identity, and nonzero legacy depths.
-Private policy checks pin selection thresholds and key/byte/depth bounds;
-rejected deep-prefix schemas also receive public-contract coverage. See
-[tests/README.md](tests/README.md) for options, skips and details.
-
-Final validation of the integrated header on Clang 22.1.5 arm64 macOS passed
-1,254,723 active checks in each of `-O0`, `-O3 -DNDEBUG` and ASan+UBSan runs,
-with guard pages and private policy assertions enabled. All six duplicate
-fixtures were rejected with positive controls passing. Separate driver oracles
-passed 131,593 cases per strategy. These are correctness checks, not timing
-measurements; evidence locations are in the [optimization summary](artifacts/optimization/summary.md).
+Tests also cover split positions after long common prefixes, commit order and
+length, truncated input, and embedded NULs. [Test details](tests/README.md)
 
 ## Benchmark Comparisons
+
+The [self-contained lookup report](artifacts/lookup/README.md) measures the
+current header. The historical reports below identify their own header revisions.
 
 ### Compile Drivers
 
@@ -221,7 +189,7 @@ have `calls_total == iterations * 30600`, exact `hits_total` (all, half or zero
 calls by mode), and `hit_fraction` of 1, 0.5 or 0. Its CPU ns/lookup tables and
 plots show medians and observed min/max across repetitions.
 
-### Final Three-Strategy Results
+### Historical Three-Strategy Results
 
 The corrected final [report](artifacts/bench_report_v2/summary.md) measures
 benchmark source `8037dc4a…`, production header `f704839…` and unchanged reporter
@@ -265,7 +233,7 @@ universal speed guarantees nor worst-case bounds. The unchanged
 [historical three-mode report](artifacts/bench_report/summary.md) has a different
 input distribution and older compile drivers; its timings are not comparable.
 
-### Measured Integrated-Header Results
+### Earlier Length-Partitioned Header Results
 
 The completed [optimization summary](artifacts/optimization/summary.md) compares
 the actual integrated header (SHA-256 starting `f704839`) with baseline revision

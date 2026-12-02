@@ -10,7 +10,7 @@
   ],
   "runs": 5,
   "glaze": "bc55f19d8d55a62b7d491eb3cb79e8de63970f5f",
-  "oracle": true,
+  "oracle": false,
   "fixtures": {
     "words3": [
       "restart",
@@ -280,9 +280,7 @@
     ]
   },
   "header_sha256": {
-    "meta": "b8a64c9556e8adb0534a474eb4092e993e5b778c027cdcb54a5a40f84f5c4cf5",
-    "glaze": "a48a0e61a2a4007c8842b82fdcea4f2f80d062bb4c928c26431be778e5292a1a",
-    "hosq": "e346a3dd1d0f17f07e02bd49f495b146f670e99fc195ecd0f51b17a4a1d3441b"
-  },
-  "hosq": "7f58f176a5efc3dcae98b8d8568ae6453ccea7a0"
+    "meta": "993c4dab2ad4d481ce7b96a6c89f484fe2fd8ea405b5e682a371d67532a038d8",
+    "glaze": "a48a0e61a2a4007c8842b82fdcea4f2f80d062bb4c928c26431be778e5292a1a"
+  }
 }

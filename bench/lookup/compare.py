@@ -17,8 +17,8 @@ import uuid
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PIN = "bc55f19d8d55a62b7d491eb3cb79e8de63970f5f"
-HEADERS = {"meta": "meta_match.hh", "glaze": "glaze_lookup.hh", "hosq": "hosq/meta_match.hh"}
-MODES = ("hits", "hot", "mixed", "late", "longer")
+HEADERS = {"meta": "meta_match.hh", "glaze": "glaze_lookup.hh"}
+MODES = ("hits", "hot", "mixed", "late", "longer", "quoted_mixed")
 
 
 def fixtures():
@@ -35,20 +35,32 @@ def fixtures():
     }
 
 
-def driver(keys, strategy, baseline=False):
+def driver(keys, strategy, baseline=False, quoted=False):
     source = '#include "keys.hh"\n'
     header = HEADERS[strategy]
     source += f'#include "{header}"\n'
-    source += 'auto lookup(std::string_view key) -> std::size_t {\n'
+    if quoted:
+        source += 'auto field_lookup(std::string_view& key) -> std::size_t {\n'
+    else:
+        source += 'auto lookup(std::string_view key) -> std::size_t {\n'
     if baseline:
         return source + '  return key.size() + keys.size();\n}\n'
+    if strategy == "glaze" and quoted:
+        return source + """  const auto end = key.find('"');
+  if (end == key.npos) return keys.size();
+  const auto index = lookup_glaze::lookup<keys>(key.substr(0, end));
+  if (index < keys.size()) key.remove_prefix(end + 1);
+  return index;
+}
+"""
     if strategy == "glaze":
         return source + '  return lookup_glaze::lookup<keys>(key);\n}\n'
-    namespace = "hosq::meta" if strategy == "hosq" else "meta_match"
-    handlers = [f'    {namespace}::make_handler<{json.dumps(k)}>([&] {{ index = {i}; }})'
+    match = ("meta_match::match(key, handlers);" if not quoted else
+             """meta_match::match_terminated<'"'>(key, handlers, [&](std::size_t n) { key.remove_prefix(n + 1); });""")
+    handlers = [f'    meta_match::make_handler<{json.dumps(k)}>([&] {{ index = {i}; }})'
                 for i, k in enumerate(keys)]
     return (source + '  auto index = keys.size();\n  auto handlers = std::tuple{\n' +
-            ',\n'.join(handlers) + f'}};\n  {namespace}::match(key, handlers);\n  return index;\n}}\n')
+            ',\n'.join(handlers) + f'}};\n  {match}\n  return index;\n}}\n')
 
 
 def execute(command):
@@ -61,7 +73,6 @@ def main():
     ap.add_argument("--runs", type=int, default=5)
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--oracle", type=Path, help="verify plans against the pinned Glaze checkout")
-    ap.add_argument("--hosq", type=Path, help="also measure the complete-view HOSQ matcher from this checkout")
     args = ap.parse_args()
     if args.runs < 1:
         ap.error("--runs must be positive")
@@ -72,16 +83,11 @@ def main():
     args.out.mkdir(parents=True)
     flags = [args.cxx, "-std=c++23", "-O3", "-DNDEBUG", "-fno-lto", "-I", str(ROOT), "-I", str(HERE)]
     paths = {"meta": ROOT / HEADERS["meta"], "glaze": HERE / HEADERS["glaze"]}
-    if args.hosq:
-        include = args.hosq.resolve() / "include"
-        flags += ["-I", str(include)]
-        paths["hosq"] = include / HEADERS["hosq"]
     datasets = fixtures()
     metadata = dict(compiler=execute([args.cxx, "--version"]), machine=platform.machine(),
                     platform=platform.platform(), flags=flags[1:5], runs=args.runs, glaze=PIN,
                     oracle=bool(args.oracle), fixtures=datasets,
-                    header_sha256={k: hashlib.sha256(v.read_bytes()).hexdigest() for k, v in paths.items()},
-                    hosq=execute(["git", "-C", args.hosq, "rev-parse", "HEAD"]) if args.hosq else None)
+                    header_sha256={k: hashlib.sha256(v.read_bytes()).hexdigest() for k, v in paths.items()})
     (args.out / "manifest.json").write_text(json.dumps(metadata, indent=2) + "\n")
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
@@ -117,7 +123,9 @@ def main():
                 base = folder / (name + "-base.cc")
                 base.write_text(driver(keys, name, baseline=True))
                 binary = folder / name
-                execute([*flags, source, folder / "runtime.o", "-o", binary])
+                quoted = folder / (name + "-quoted.cc")
+                quoted.write_text(driver(keys, name, quoted=True))
+                execute([*flags, source, quoted, folder / "runtime.o", "-o", binary])
                 for mode in MODES:
                     execute([binary, mode])  # warmup and correctness checks
                     timings.append((label, name, mode, binary))

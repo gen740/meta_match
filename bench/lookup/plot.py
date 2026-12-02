@@ -8,13 +8,13 @@ import sys
 def main(folder):
     with (folder / "summary.csv").open() as source:
         rows = list(csv.DictReader(source))
-    strategies = [s for s in ("meta", "hosq", "glaze") if any(r["strategy"] == s for r in rows)]
-    labels = {"meta": "meta_match", "hosq": "HOSQ", "glaze": "Glaze port"}
+    strategies = [s for s in ("meta", "glaze") if any(r["strategy"] == s for r in rows)]
+    labels = {"meta": "meta_match", "glaze": "Glaze port"}
     datasets = list(dict.fromkeys(r["dataset"] for r in rows))
     commands = [
-        "set terminal svg size 1080,750 font 'sans,13' noenhanced",
+        "set terminal svg size 1080,1050 font 'sans,13' noenhanced",
         "set output 'lookup.svg'",
-        "set multiplot layout 2,1 margins 0.10,0.98,0.12,0.94 spacing 0.06,0.17",
+        "set multiplot layout 3,1 margins 0.10,0.98,0.08,0.96 spacing 0.06,0.11",
         "set style data histograms", "set style histogram clustered gap 1",
         "set style fill solid border -1", "set boxwidth 0.9",
         "set xtics rotate by -18", "set key top left horizontal",
@@ -24,6 +24,7 @@ def main(folder):
     ]
     for panel, (metric, mode, title, unit) in enumerate([
         ("ns_per_lookup", "mixed", "Known-length lookup, shuffled 50% hits", "ns / lookup"),
+        ("ns_per_lookup", "quoted_mixed", "Unescaped field with closing quote, shuffled 50% hits", "ns / lookup"),
         ("object_ms", "incremental", "O3 object compilation, paired difference with precompiled headers", "milliseconds"),
     ]):
         values = {(r["dataset"], r["strategy"]): r["median"] for r in rows
