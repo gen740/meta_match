@@ -11,6 +11,8 @@ The final revision caches each split by key set and index range so different han
 
 ![Lookup and compile times across all key sets](comparison.svg)
 
+The follow-up [compiler cost measurements](compile-costs/README.md) profile constant evaluation and forced inlining on this dispatcher.
+
 ## Results
 
 Each lookup number is the median of nine shuffled, seed-paired runs. The compile number is the median wall time of five fresh compiler processes generating an O3 object for one handler pack, including header parsing. Jobs within each phase run sequentially in shuffled order. The runtime driver checks every probe against linear search and verifies per-handler counts. The comparison also checks counts, misses, input hashes and call totals across all four binaries.

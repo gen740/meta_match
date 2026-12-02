@@ -105,8 +105,7 @@ measurements; evidence locations are in the [optimization summary](artifacts/opt
 
 [The main-dispatch comparison](artifacts/simplify-main/README.md) gives the
 runtime and compile times for main, prefix removal, whole-key binary search,
-and the current bit search on 16 key sets. The reports below describe earlier
-header revisions.
+and the bit search on 16 key sets. The [compiler cost study](artifacts/simplify-main/compile-costs/README.md) compares sort, literal-copy and inlining choices. The reports below describe earlier header revisions.
 
 ### Compile Drivers
 
