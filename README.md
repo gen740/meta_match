@@ -57,35 +57,6 @@ Compiler decisions about jump tables, bit tests, comparisons and inlining depend
 on compiler, optimization flags and key set; source-level switches are not an
 assembly-shape or latency guarantee.
 
-### Bounded Cached-Prefix Route
-
-A small sparse canonical schema instead selects cached sequential-prefix
-routing when all of these conditions hold:
-
-- At most 16 keys, each at most 16 actual bytes long.
-- At least two distinct first bytes among nonempty keys, with their count
-  strictly less than two fifths of the inclusive minimum-to-maximum byte span.
-- No pair of keys at least four bytes long shares its first four actual bytes.
-
-These are route-selection bounds, not public limits on key count or length.
-Other canonical schemas use the general planner. Selection depends only on
-keys, not corpus names or callable types; it is a heuristic, not a claim that
-prefix routing is optimal for every selected schema.
-
-Counts and child candidates are cached by keys, depth and original tuple
-indices. Generated switches invoke the original stored handlers without making
-candidate subtuples. The pairwise restriction bounds prefix-node depths to
-zero through three; shared prefixes beyond that do not select this route.
-
-This route starts at depth zero without an upfront length-membership guard.
-Every node checks for exact terminal length before reading the next byte;
-recursion advances only after a readable byte has matched. Ordinary leaves
-compare the complete key. A terminal invokes only after all earlier actual
-bytes have matched and exact length has been established. Empty input therefore
-requires no byte load, and a proper prefix or extension cannot be accepted just
-because some routing bytes match. Duplicate-key validation applies before
-route selection.
-
 ### Custom Entries and Legacy Calls
 
 Noncanonical custom entries retain sequential `literal()`-byte routing, with
@@ -142,14 +113,9 @@ Coverage includes exact Boolean results and handler identity/call count,
 empty/default views, prefixes and long shared prefixes, full-byte keys and
 mutations, reference/temporary tuples, no-copy and move-only callables,
 exception propagation, custom-entry and legacy helper compatibility, and
-protected-page boundary checks on supported POSIX platforms. Selected sparse
-ASCII/binary prefix fixtures cover terminal and full-equality leaf routes,
-unsupported input lengths, original-handler identity, and nonzero legacy depths.
-Private policy checks pin selection thresholds and key/byte/depth bounds;
-rejected deep-prefix schemas also receive public-contract coverage. See
-[tests/README.md](tests/README.md) for options, skips and details.
+protected-page boundary checks on supported POSIX platforms. See [test details](tests/README.md).
 
-Final validation of the integrated header on Clang 22.1.5 arm64 macOS passed
+Historical validation of the previous dispatcher on Clang 22.1.5 arm64 macOS passed
 1,254,723 active checks in each of `-O0`, `-O3 -DNDEBUG` and ASan+UBSan runs,
 with guard pages and private policy assertions enabled. All six duplicate
 fixtures were rejected with positive controls passing. Separate driver oracles

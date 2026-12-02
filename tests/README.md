@@ -86,26 +86,6 @@ python3 -c 'import subprocess; subprocess.run(["make", "test"], check=True)'
   distinct-key control and must emit a duplicate/uniqueness diagnostic even
   when its runtime lookup is unrelated to the duplicate.
 
-### Private policy assertions
-
-The cached PREFIX assertions intentionally reference `meta_match::detail` and
-are enabled by default for the final small cached PREFIX implementation. They
-ensure these fixtures really select that route rather than silently testing a
-fallback. They are regression checks for this policy, not additional public API
-requirements or performance measurements. Public results alone cannot prove
-that a root length-membership guard is absent.
-
-When checking a historical header or a deliberately different implementation,
-explicitly disable only these private assertions; all new public-contract tests
-still run:
-
-```sh
-CPPFLAGS="-DMETA_MATCH_TEST_NO_PREFIX_DETAILS" python3 scripts/test.py
-```
-
-Do not use this opt-out to certify preservation of the final cached PREFIX
-policy. The runner reports when the private assertions have been disabled.
-
 The runner builds and executes `-O0` and `-O3 -DNDEBUG` with
 `-std=c++20 -pedantic-errors`. Checks do not use `assert` and remain active under
 `NDEBUG`. ASan+UBSan run by default if a minimal compiler/runtime probe succeeds;

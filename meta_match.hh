@@ -161,57 +161,6 @@ struct key_metadata {
   static constexpr std::size_t key_count = sizeof...(Keys);
   static constexpr std::array<std::string_view, key_count> keys{Keys.view()...};
 
-  // Bounded generic PREFIX fallback: no corpus names and no scan/storage
-  // proportional to an unbounded maximum key length.
-  static constexpr bool use_prefix = []() {
-    if constexpr (key_count > 16) {
-      return false;
-    } else {
-      std::array<bool, 256> seen{};
-      std::size_t diversity = 0;
-      unsigned int minimum = 255, maximum = 0;
-      for (auto key : keys) {
-        if (key.size() > 16) {
-          return false;
-        }
-        if (!key.empty()) {
-          const auto byte = static_cast<unsigned char>(key[0]);
-          if (!seen[byte]) {
-            seen[byte] = true;
-            ++diversity;
-          }
-          if (byte < minimum) minimum = byte;
-          if (byte > maximum) maximum = byte;
-        }
-      }
-      if (diversity < 2 || diversity * 5 >= (maximum - minimum + 1) * 2) {
-        return false;
-      }
-      // Each pair must separate or terminate within its first four actual
-      // bytes. At most 120 pairs * 4 comparisons, independent of key length.
-      for (std::size_t i = 0; i < key_count; ++i) {
-        for (std::size_t j = i + 1; j < key_count; ++j) {
-          if (keys[i].size() < 4 || keys[j].size() < 4) continue;
-          bool shared_four = true;
-          for (std::size_t depth = 0; depth < 4; ++depth) {
-            if (keys[i][depth] != keys[j][depth]) {
-              shared_four = false;
-              break;
-            }
-          }
-          if (shared_four) return false;
-        }
-      }
-      return true;
-    }
-  }();
-
-  static constexpr auto prefix_indices = []() {
-    std::array<std::size_t, key_count> result{};
-    for (std::size_t i = 0; i < key_count; ++i) result[i] = i;
-    return result;
-  }();
-
   struct node {
     std::size_t begin{};
     std::size_t count{};
@@ -737,96 +686,6 @@ META_MATCH_ALWAYS_INLINE auto dispatch_compatibility(std::string_view c, Tuple& 
   return false;
 }
 
-// Cached original-index candidates depend only on keys, never callable types.
-// Instantiated only for schemas bounded by use_prefix (<=16 keys/bytes,
-// pairwise common prefix <=3). At most four sequential byte loads per route.
-template <class Metadata, std::size_t N, auto Indices>
-struct prefix_node {
-  static_assert(N < 4, "PREFIX isolation depth exceeds policy bound");
-  static constexpr auto counts = []() {
-    std::array<std::size_t, 256> result{};
-    for (auto index : Indices) {
-      const auto key = Metadata::keys[index];
-      if (N < key.size()) ++result[static_cast<unsigned char>(key[N])];
-    }
-    return result;
-  }();
-  static constexpr auto terminal = []() {
-    for (auto index : Indices) {
-      if (Metadata::keys[index].size() == N) return index;
-    }
-    return no_index;
-  }();
-  // Exactly 16 source labels: absent slots have distinct unreachable labels
-  // above the unsigned-byte domain, so they do not distort switch lowering.
-  static constexpr auto bytes = []() {
-    std::array<unsigned int, 16> result{};
-    for (std::size_t i = 0; i < result.size(); ++i) result[i] = 256 + i;
-    std::size_t out = 0;
-    for (unsigned int byte = 0; byte < 256; ++byte) {
-      if (counts[byte]) result[out++] = byte;
-    }
-    return result;
-  }();
-  template <unsigned char Byte>
-  static constexpr auto candidates = []() {
-    std::array<std::size_t, counts[Byte]> result{};
-    std::size_t out = 0;
-    for (auto index : Indices) {
-      const auto key = Metadata::keys[index];
-      if (N < key.size() && static_cast<unsigned char>(key[N]) == Byte) {
-        result[out++] = index;
-      }
-    }
-    return result;
-  }();
-};
-
-template <class Metadata, std::size_t Index, class Tuple>
-META_MATCH_ALWAYS_INLINE auto prefix_leaf(std::string_view c, Tuple& a) -> bool {
-  // Ordinary leaves do not trust their routing path as proof of full equality.
-  if (c != Metadata::keys[Index]) return false;
-  std::get<Index>(a)();
-  return true;
-}
-
-template <class Metadata, std::size_t N, auto Indices, class Tuple>
-META_MATCH_ALWAYS_INLINE auto dispatch_prefix(std::string_view c, Tuple& a) -> bool {
-  using node = prefix_node<Metadata, N, Indices>;
-  // The only entry is N=0; recursive calls follow a nonterminal byte load.
-  // Thus c.size() >= N is already established, without an extra lower test.
-  if (c.size() == N) {
-    if constexpr (node::terminal != no_index) {
-      // Proof terminal: this traversal starts only at depth zero; each of
-      // the N actual bytes has matched. Legacy match<N> resets to zero too.
-      std::get<node::terminal>(a)();
-      return true;
-    }
-    return false;
-  }
-#define META_MATCH_DETAIL_PREFIX(C)                                    \
-  case node::bytes[C]: {                                              \
-    if constexpr (node::bytes[C] < 256) {                             \
-      constexpr auto next = node::template candidates<node::bytes[C]>;  \
-      if constexpr (next.size() == 1) {                               \
-        return prefix_leaf<Metadata, next[0]>(c, a);                   \
-      } else {                                                        \
-        return dispatch_prefix<Metadata, N + 1, next>(c, a);           \
-      }                                                               \
-    } else {                                                          \
-      return false;                                                   \
-    }                                                                 \
-  }
-  // Promote the switch domain so padded labels >255 cannot trigger an
-  // out-of-range-case warning; the optimizer still knows the value is a byte.
-  const unsigned int byte = static_cast<unsigned char>(c[N]);
-  switch (byte) {
-    META_MATCH_DETAIL_16(META_MATCH_DETAIL_PREFIX, 0)
-  }
-#undef META_MATCH_DETAIL_PREFIX
-  return false;
-}
-
 template <class... Entries>
 META_MATCH_ALWAYS_INLINE auto dispatch_canonical(std::string_view c, std::tuple<Entries...>& a)
     -> bool {
@@ -835,11 +694,6 @@ META_MATCH_ALWAYS_INLINE auto dispatch_canonical(std::string_view c, std::tuple<
   static_assert(metadata::data.unique, "duplicated meta::match key");
   if constexpr (sizeof...(Entries) == 0) {
     return false;
-  } else if constexpr (metadata::use_prefix) {
-    // Route from depth zero without an upfront length-membership guard.
-    // Each node checks termination before reading its actual byte; ordinary
-    // leaves compare the complete view and terminals prove every prior byte.
-    return dispatch_prefix<metadata, 0, metadata::prefix_indices>(c, a);
   } else {
     // Preserve cheap first-byte rejection without duplicating length dispatch
     // or expanding a 256-case switch. Empty input bypasses the prefilter.

@@ -503,73 +503,8 @@ void exhaustive_small_inputs() {
 }
 
 // These implementation-specific assertions intentionally pin the final small
-// cached PREFIX policy. Define META_MATCH_TEST_NO_PREFIX_DETAILS to run only
+// cached shared-prefix policy. Define META_MATCH_TEST_NO_PREFIX_DETAILS to run only
 // public-contract tests against a header with different private internals.
-#ifndef META_MATCH_TEST_NO_PREFIX_DETAILS
-template<meta_match::StringLiteral... Keys>
-using PrefixMetadata = meta_match::detail::key_metadata<Keys...>;
-
-template<class... Entries>
-consteval bool selected_prefix(const std::tuple<Entries...>*) {
-  return PrefixMetadata<std::remove_cvref_t<Entries>::literal()...>::use_prefix;
-}
-template<class Tuple>
-inline constexpr bool selected_prefix_v = selected_prefix(static_cast<Tuple*>(nullptr));
-
-void prefix_policy_tests() {
-  // Selection requires more than one first byte and strictly sparse density.
-  static_assert(!PrefixMetadata<"", "a", "ab">::use_prefix);
-  static_assert(!PrefixMetadata<"a", "b">::use_prefix);
-  static_assert(!PrefixMetadata<"a", "e">::use_prefix); // 2*5 == span*2
-  static_assert(PrefixMetadata<"a", "f">::use_prefix);  // just below density limit
-  static_assert(!PrefixMetadata<"a0", "b0", "c0", "d0">::use_prefix);
-  static_assert(PrefixMetadata<"a", "zabcdefghijklmno">::use_prefix); // 16 bytes
-  static_assert(!PrefixMetadata<"a", "zabcdefghijklmnop">::use_prefix); // 17 bytes
-  // LCP=3 is allowed, but any pair sharing four actual bytes is rejected,
-  // even when the first-byte set is sparse and another group separates early.
-  static_assert(PrefixMetadata<"abc", "abcX", "abcY", "z">::use_prefix);
-  static_assert(!PrefixMetadata<"abcdX", "abcdY", "z">::use_prefix);
-  static_assert(!PrefixMetadata<"\0abcX", "\0abcY", "z">::use_prefix);
-  static_assert(!PrefixMetadata<"abcdefghX", "abcdefghY",
-                               "zbcdefghX", "zbcdefghY">::use_prefix);
-  using Sixteen = PrefixMetadata<"\x00", "\x10", "\x20", "\x30", "\x40", "\x50",
-                                 "\x60", "\x70", "\x80", "\x90", "\xa0", "\xb0",
-                                 "\xc0", "\xd0", "\xe0", "\xf0">;
-  using Seventeen = PrefixMetadata<"\x00", "\x10", "\x20", "\x30", "\x40", "\x50",
-                                   "\x60", "\x70", "\x80", "\x90", "\xa0", "\xb0",
-                                   "\xc0", "\xd0", "\xe0", "\xf0", "x">;
-  static_assert(Sixteen::key_count == 16 && Sixteen::use_prefix);
-  static_assert(Seventeen::key_count == 17 && !Seventeen::use_prefix);
-
-  // Cached children retain original (not sorted or subtuple-local) indices.
-  // Ended keys must not count as actual NUL-byte candidates.
-  using Binary = PrefixMetadata<"\xff\0", "\0x\0", "", "\x01z", "\0", "\xff",
-                                "zaaa", "za", "\0x", "zaa", "\x80", "\x7f\0">;
-  using Root = meta_match::detail::prefix_node<Binary, 0, Binary::prefix_indices>;
-  static_assert(Binary::use_prefix && Root::terminal == 2);
-  static_assert(Root::counts[0] == 3 && Root::counts[255] == 2);
-  static_assert(Root::candidates<0> == std::array<std::size_t, 3>{1, 4, 8});
-  static_assert(Root::candidates<255> == std::array<std::size_t, 2>{0, 5});
-  using Zero = meta_match::detail::prefix_node<Binary, 1, Root::candidates<0>>;
-  static_assert(Zero::terminal == 4 && Zero::counts[0] == 0 && Zero::counts['x'] == 2);
-  using ZeroX = meta_match::detail::prefix_node<Binary, 2, Zero::candidates<'x'>>;
-  static_assert(ZeroX::terminal == 8 && ZeroX::counts[0] == 1);
-  static_assert(ZeroX::candidates<0> == std::array<std::size_t, 1>{1});
-  using ASCII = PrefixMetadata<"z", "abcY", "", "abc", "abcX", "m-end">;
-  using A = meta_match::detail::prefix_node<ASCII, 0, ASCII::prefix_indices>;
-  using AB = meta_match::detail::prefix_node<ASCII, 1, A::candidates<'a'>>;
-  using ABC = meta_match::detail::prefix_node<ASCII, 2, AB::candidates<'b'>>;
-  using DepthThree = meta_match::detail::prefix_node<ASCII, 3, ABC::candidates<'c'>>;
-  static_assert(DepthThree::terminal == 3 && DepthThree::counts['X'] == 1
-                && DepthThree::counts['Y'] == 1);
-  static_assert(DepthThree::candidates<'X'> == std::array<std::size_t, 1>{4});
-  std::cout << "cached PREFIX policy/candidate/depth assertions: covered\n";
-}
-#else
-void prefix_policy_tests() {
-  std::cout << "cached PREFIX private assertions: explicitly disabled\n";
-}
-#endif
 
 // Unlike the normal oracle, the legacy overload also imposes N as a lower
 // length bound. Everything else must still compare the entire authoritative key.
@@ -580,7 +515,7 @@ void prefix_legacy_oracle(std::string_view input, Tuple& tuple, Log& log) {
   if (input.size() >= N) {
     for (std::size_t i = 0; i < keys.size(); ++i) {
       if (input == keys[i]) {
-        check(expected == -1, "legacy PREFIX fixture contains duplicate keys");
+        check(expected == -1, "legacy shared-prefix fixture contains duplicate keys");
         expected = static_cast<int>(i);
       }
     }
@@ -588,9 +523,9 @@ void prefix_legacy_oracle(std::string_view input, Tuple& tuple, Log& log) {
   auto refs = std::apply([](auto&... entries) { return std::tie(entries...); }, tuple);
   log = {};
   const bool found = match<N>(input, refs);
-  check(found == (expected >= 0), "legacy PREFIX disagrees with full-key oracle");
-  check(log.calls == (expected >= 0 ? 1 : 0), "legacy PREFIX wrong call count");
-  check(log.id == expected, "legacy PREFIX wrong identity or miss side effect");
+  check(found == (expected >= 0), "legacy shared-prefix disagrees with full-key oracle");
+  check(log.calls == (expected >= 0 ? 1 : 0), "legacy shared-prefix wrong call count");
+  check(log.id == expected, "legacy shared-prefix wrong identity or miss side effect");
 }
 
 template<class Tuple>
@@ -638,52 +573,44 @@ void prefix_callable_tests() {
                            make_handler<"abc">(MoveOnly{log}),
                            make_handler<"abcX">(MoveOnly{log}),
                            make_handler<"z">(MoveOnly{log})};
-#ifndef META_MATCH_TEST_NO_PREFIX_DETAILS
-  static_assert(selected_prefix_v<decltype(moving)>);
-#endif
   const auto* terminal_state = std::get<1>(moving).fn.state.get();
   const auto* leaf_state = std::get<2>(moving).fn.state.get();
-  check(match("abc", moving) && match("abcX", moving), "PREFIX move-only terminal/leaf hits");
+  check(match("abc", moving) && match("abcX", moving), "shared-prefix move-only terminal/leaf hits");
   auto refs = std::apply([](auto&... entries) { return std::tie(entries...); }, moving);
-  check(match<3>("abc", refs), "PREFIX move-only legacy terminal hit");
+  check(match<3>("abc", refs), "shared-prefix move-only legacy terminal hit");
   check(match("abcX", std::tie(std::get<0>(moving), std::get<1>(moving),
                               std::get<2>(moving), std::get<3>(moving))),
-        "PREFIX move-only temporary reference tuple");
-  check(match("abc", std::move(moving)), "PREFIX move-only moved value tuple");
+        "shared-prefix move-only temporary reference tuple");
+  check(match("abc", std::move(moving)), "shared-prefix move-only moved value tuple");
   check(!match("xbc", moving) && !match<3>("xbc", refs) && !match("abcX!", moving),
-        "PREFIX move-only terminal/leaf misses");
+        "shared-prefix move-only terminal/leaf misses");
   check(std::get<1>(moving).fn.state.get() == terminal_state && *terminal_state == 3
         && std::get<2>(moving).fn.state.get() == leaf_state && *leaf_state == 2
         && *std::get<0>(moving).fn.state == 0 && *std::get<3>(moving).fn.state == 0
-        && log.calls == 5, "PREFIX invokes original move-only state without moving");
+        && log.calls == 5, "shared-prefix invokes original move-only state without moving");
   Log temporary;
   check(match("z", std::tuple{make_handler<"a">(MoveOnly{temporary}),
                               make_handler<"z">(MoveOnly{temporary})})
-        && temporary.calls == 1, "PREFIX temporary move-only value tuple");
+        && temporary.calls == 1, "shared-prefix temporary move-only value tuple");
 
   int copies = 0, calls = 0;
   auto tracked = std::tuple{make_handler<"abcY">(CopyTracked{copies, calls}),
                             make_handler<"abc">(CopyTracked{copies, calls}),
                             make_handler<"abcX">(CopyTracked{copies, calls}),
                             make_handler<"z">(CopyTracked{copies, calls})};
-#ifndef META_MATCH_TEST_NO_PREFIX_DETAILS
-  static_assert(selected_prefix_v<decltype(tracked)>);
-#endif
   const int baseline = copies;
   auto tracked_refs = std::apply([](auto&... entries) { return std::tie(entries...); }, tracked);
   check(match("abc", tracked) && match("abcX", tracked_refs)
         && match<3>("abc", tracked_refs) && match("z", std::move(tracked)),
-        "PREFIX copy-tracked terminal/leaf/reference/legacy/rvalue hits");
+        "shared-prefix copy-tracked terminal/leaf/reference/legacy/rvalue hits");
   check(!match("xbc", tracked) && !match<3>("xbc", tracked_refs)
-        && !match("abcX!", tracked), "PREFIX copy-tracked misses");
-  check(copies == baseline && calls == 4, "PREFIX matching never copies callable objects");
+        && !match("abcX!", tracked), "shared-prefix copy-tracked misses");
+  check(copies == baseline && calls == 4, "shared-prefix matching never copies callable objects");
 }
 
-void cached_prefix_tests() {
-  prefix_policy_tests();
+void shared_prefix_tests() {
   Log log;
   // Deliberately shuffled indices: byte sorting must not change handler IDs.
-  // "abc" is a proof terminal at depth 3; "m-end" is an ordinary equality leaf.
   auto ascii = std::tuple{make_handler<"z">(Hit{&log, 0}),
                           make_handler<"abcY">(Hit{&log, 1}),
                           make_handler<"">(Hit{&log, 2}),
@@ -702,17 +629,13 @@ void cached_prefix_tests() {
                            make_handler<"zaa">(Hit{&log, 9}),
                            make_handler<"\x80">(Hit{&log, 10}),
                            make_handler<"\x7f\0">(Hit{&log, 11})};
-#ifndef META_MATCH_TEST_NO_PREFIX_DETAILS
-  static_assert(selected_prefix_v<decltype(ascii)> && selected_prefix_v<decltype(binary)>);
-#endif
   mutations(ascii, log);
   mutations(binary, log);
   guard_tests(ascii, log);
   guard_tests(binary, log);
   prefix_legacy_tests(ascii, log);
   prefix_legacy_tests(binary, log);
-  // No upfront length-membership filter: accepted first-byte paths must safely
-  // reject arbitrary input lengths, including lengths beyond all policy keys.
+  // Reject extensions, including lengths beyond every declared key.
 #ifdef MM_TEST_GUARD_PAGES
   GuardBuffer buffer;
 #endif
@@ -726,18 +649,15 @@ void cached_prefix_tests() {
 #endif
     }
   }
-  // Sparse first bytes alone are insufficient: both groups have an LCP of 8.
+  // Both groups share eight leading bytes.
   auto deep = std::tuple{make_handler<"abcdefghX">(Hit{&log, 0}),
                          make_handler<"abcdefghY">(Hit{&log, 1}),
                          make_handler<"zbcdefghX">(Hit{&log, 2}),
                          make_handler<"zbcdefghY">(Hit{&log, 3})};
-#ifndef META_MATCH_TEST_NO_PREFIX_DETAILS
-  static_assert(!selected_prefix_v<decltype(deep)>);
-#endif
   mutations(deep, log);
   guard_tests(deep, log);
   prefix_callable_tests();
-  std::cout << "cached PREFIX: sparse ASCII/binary/terminals/bounds/legacy/callables covered\n";
+  std::cout << "shared prefixes: sparse ASCII/binary/terminals/bounds/legacy/callables covered\n";
 }
 
 } // namespace
@@ -765,6 +685,6 @@ int main() {
   callable_tests();
   helper_tests();
   custom_entry_tests();
-  cached_prefix_tests();
+  shared_prefix_tests();
   std::cout << "PASS: " << checks << " active checks\n";
 }
