@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <string_view>
 #include <tuple>
@@ -241,22 +242,56 @@ struct schema {
       [](entry a, entry b) { return a.key == b.key; }) == entries.end();
 };
 
-// The sort order is (length, spelling), so every comparison discards half
-// of the remaining keys. Keep the original index for direct handler calls.
+// The first differing bit partitions sorted keys into two nonempty ranges.
+// Length comes first so byte discriminators always have a known input bound.
+struct split_point {
+  std::size_t position = no_index;
+  std::size_t bit{};
+  std::size_t middle{};
+
+  constexpr auto upper(std::string_view key) const noexcept -> bool {
+    const auto value = position == no_index ? key.size() : static_cast<unsigned char>(key[position]);
+    return (value & bit) != 0;
+  }
+};
+
+template <class Schema>
+consteval auto discriminant(std::size_t begin, std::size_t end) -> split_point {
+  const auto first = Schema::entries[begin].key;
+  const auto last = Schema::entries[end - 1].key;
+  split_point split;
+  auto difference = first.size() ^ last.size();
+  if (difference == 0) {
+    split.position = 0;
+    while (first[split.position] == last[split.position]) ++split.position;
+    difference = static_cast<unsigned char>(first[split.position]) ^
+                 static_cast<unsigned char>(last[split.position]);
+  }
+  split.bit = std::bit_floor(difference);
+  // The endpoints differ here. All zero bits precede all one bits in this range.
+  split.middle = begin + 1;
+  while (!split.upper(Schema::entries[split.middle].key)) ++split.middle;
+  return split;
+}
+
 template <class Schema, std::size_t Begin, std::size_t End, class Tuple>
 META_MATCH_ALWAYS_INLINE auto dispatch_range(std::string_view input, Tuple& handlers) -> bool {
-  if constexpr (Begin == End) {
+  if constexpr (End == Begin) {
     return false;
-  } else {
-    constexpr auto middle = Begin + (End - Begin) / 2;
-    constexpr auto item = Schema::entries[middle];
-    const auto cmp = input.size() == item.key.size() ? input.compare(item.key)
-                   : input.size() < item.key.size() ? -1 : 1;
-    if (cmp < 0) return dispatch_range<Schema, Begin, middle>(input, handlers);
-    if (cmp > 0) return dispatch_range<Schema, middle + 1, End>(input, handlers);
-    if constexpr (!Schema::reachable(item.index)) return false;
-    std::get<item.index>(handlers)();
+  } else if constexpr (End == Begin + 1) {
+    constexpr auto leaf = Schema::entries[Begin];
+    if constexpr (!Schema::reachable(leaf.index)) return false;
+    if (input != leaf.key) return false;
+    std::get<leaf.index>(handlers)();
     return true;
+  } else {
+    constexpr auto split = discriminant<Schema>(Begin, End);
+    if constexpr (split.position != no_index) {
+      if (input.size() != Schema::entries[Begin].key.size()) return false;
+    }
+    if (!split.upper(input))
+      return dispatch_range<Schema, Begin, split.middle>(input, handlers);
+    return dispatch_range<Schema, split.middle, End>(input, handlers);
   }
 }
 

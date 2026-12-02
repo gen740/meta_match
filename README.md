@@ -27,10 +27,19 @@ are supported, and handler exceptions propagate to the caller.
 
 ## Dispatch
 
-The dispatcher sorts compile-time keys by length, then by spelling. It checks
-the first byte against the set of possible initial bytes, then searches the
-sorted keys and invokes the matching handler by its original tuple index.
-Callable types do not participate in the search plan.
+Sort keys by length, then by spelling. The first and last keys in a range
+tell us which bit first differs: a length bit when lengths differ, otherwise
+a bit in the first unequal byte. Every key with a zero at that bit precedes
+every key with a one. The compiler builds both halves using that same rule.
+
+Lookup rejects absent initial bytes, follows those bit tests, checks the
+complete candidate and invokes its original tuple entry. A byte test first
+establishes the input length. Empty strings and embedded NULs work without
+sentinels. The plan depends only on the keys and routing spellings.
+
+For `cat`, `cup` and `cut`, all lengths are three. Byte 1 separates `a`
+from `u`; in the `u` half, byte 2 separates `p` from `t`. The final
+comparison also checks the skipped `c`, so `bat` misses.
 
 Custom entries keep their original literal-routing semantics. A foreign
 `view()` that differs from its `literal()` can match if the matching routing
