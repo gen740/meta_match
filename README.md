@@ -4,6 +4,8 @@
 time. It builds a compressed sequential byte trie and calls the selected nullary
 handler directly, without a runtime hash table or indirect handler table.
 
+Read the [original byte-switch implementation and its evolution](docs/original/README.md) to follow one lookup from the recursive template to the current radix table.
+
 For isolated compile and runtime costs across JSON, numeric, UUID and shared-prefix keys, see the [lookup comparison](bench/lookup/README.md).
 
 ## Quick Example
