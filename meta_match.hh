@@ -255,10 +255,10 @@ struct split_point {
   }
 };
 
-template <class Schema>
-consteval auto discriminant(std::size_t begin, std::size_t end) -> split_point {
-  const auto first = Schema::entries[begin].key;
-  const auto last = Schema::entries[end - 1].key;
+template <class Schema, std::size_t Begin, std::size_t End>
+inline constexpr auto discriminant = []() consteval {
+  const auto first = Schema::entries[Begin].key;
+  const auto last = Schema::entries[End - 1].key;
   split_point split;
   auto difference = first.size() ^ last.size();
   if (difference == 0) {
@@ -269,10 +269,10 @@ consteval auto discriminant(std::size_t begin, std::size_t end) -> split_point {
   }
   split.bit = std::bit_floor(difference);
   // The endpoints differ here. All zero bits precede all one bits in this range.
-  split.middle = begin + 1;
+  split.middle = Begin + 1;
   while (!split.upper(Schema::entries[split.middle].key)) ++split.middle;
   return split;
-}
+}();
 
 template <class Schema, std::size_t Begin, std::size_t End, class Tuple>
 META_MATCH_ALWAYS_INLINE auto dispatch_range(std::string_view input, Tuple& handlers) -> bool {
@@ -285,7 +285,7 @@ META_MATCH_ALWAYS_INLINE auto dispatch_range(std::string_view input, Tuple& hand
     std::get<leaf.index>(handlers)();
     return true;
   } else {
-    constexpr auto split = discriminant<Schema>(Begin, End);
+    constexpr auto split = discriminant<Schema, Begin, End>;
     if constexpr (split.position != no_index) {
       if (input.size() != Schema::entries[Begin].key.size()) return false;
     }
