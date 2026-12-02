@@ -736,6 +736,32 @@ void radix_tests() {
         "radix can select the longer candidate with a different terminator");
 }
 
+void common_spelling_tests() {
+  Log log;
+  auto handlers = std::tuple{
+      make_handler<"f.c0z">(Hit{&log, 0}), make_handler<"f.a1z">(Hit{&log, 1}),
+      make_handler<"f.d1z">(Hit{&log, 2}), make_handler<"f.b0z">(Hit{&log, 3}),
+      make_handler<"f.a0z">(Hit{&log, 4}), make_handler<"f.c1z">(Hit{&log, 5}),
+      make_handler<"f.d0z">(Hit{&log, 6}), make_handler<"f.b1z">(Hit{&log, 7})};
+#ifndef META_MATCH_TEST_NO_PREFIX_DETAILS
+  std::apply([]<class... H>(const H&...) {
+    using plan = meta_match::detail::common_spelling<PrefixMetadata<H::literal()...>>;
+    static_assert(plan::enabled && !plan::ordered);
+  }, handlers);
+#endif
+  mutations(handlers, log);
+  guard_tests(handlers, log);
+  log = {};
+  check(meta_match::match_terminated<'"'>("f.d0z\":0", handlers, [&](std::size_t n) {
+    check(n == 5 && log.calls == 0, "fixed spelling commits verified length");
+  }) && log.id == 6, "shuffled slot maps to the declared handler");
+  for (auto miss : {"f.d0z", "F.d0z\"", "f.d2z\"", "f.d0x\"", "f.e1z\""}) {
+    check(!meta_match::match_terminated<'"'>(miss, handlers, [](std::size_t) {
+      check(false, "fixed spelling miss must not commit");
+    }), "fixed spelling rejects invalid byte, range or delimiter");
+  }
+}
+
 void terminated_tests() {
   int selected = -1;
   std::size_t committed = 0;
@@ -779,6 +805,7 @@ void terminated_tests() {
 
 int main() {
   radix_tests();
+  common_spelling_tests();
   terminated_tests();
   Log log;
   std::tuple<> empty;

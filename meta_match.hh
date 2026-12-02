@@ -451,12 +451,71 @@ struct radix_prefix {
   static constexpr bool enabled = plan.used != 0 && largest <= 4;
 };
 
+// A Cartesian product of byte choices can be checked against one common
+// spelling: radix digits select the index, and all other positions are fixed.
+template <class Metadata>
+struct common_spelling {
+  using prefix = radix_prefix<Metadata>;
+  static constexpr auto plan = prefix::plan;
+  static constexpr auto key = [] {
+    if constexpr (prefix::count == 0) return std::string_view{};
+    else return Metadata::keys.front();
+  }();
+  static constexpr bool enabled = [] {
+    if (!prefix::enabled || prefix::largest != 1 || plan.slots != prefix::count || key.size() > 64)
+      return false;
+    for (auto candidate : Metadata::keys) {
+      if (candidate.size() != key.size()) return false;
+      std::size_t digit = 0;
+      for (std::size_t p = 0; p < key.size(); ++p) {
+        if (digit < plan.used && p == plan.digits[digit].pos) ++digit;
+        else if (candidate[p] != key[p]) return false;
+      }
+    }
+    return true;
+  }();
+  static constexpr bool ordered = [] {
+    for (std::size_t i = 0; i < prefix::count; ++i)
+      if (Metadata::order[i] != i) return false;
+    return true;
+  }();
+
+  template <std::size_t I>
+  static auto same_run(std::string_view input) noexcept -> bool {
+    constexpr auto begin = I == 0 ? 0 : plan.digits[I - 1].pos + 1;
+    constexpr auto end = I == plan.used ? key.size() : plan.digits[I].pos;
+    if constexpr (begin == end) return true;
+    else return std::memcmp(input.data() + begin, key.data() + begin, end - begin) == 0;
+  }
+
+  template <int Terminator, std::size_t... I>
+  static META_MATCH_ALWAYS_INLINE auto lookup(std::string_view input, std::index_sequence<I...>) noexcept -> std::size_t {
+    if constexpr (Terminator < 0) {
+      if (input.size() != key.size()) return no_index;
+    } else if (input.size() <= key.size()) return no_index;
+    bool valid = (same_run<I>(input) & ...);
+    if constexpr (Terminator >= 0) valid &= static_cast<unsigned char>(input[key.size()]) == Terminator;
+    std::size_t slot = 0;
+    for (std::size_t i = 0; i < plan.used; ++i) {
+      const auto digit = plan.digits[i];
+      const unsigned value = static_cast<unsigned char>(input[digit.pos]) - digit.first;
+      valid &= value < digit.width;
+      slot = slot * digit.width + value;
+    }
+    if (!valid) return no_index;
+    if constexpr (ordered) return slot;
+    else return Metadata::order[slot];
+  }
+};
+
 template <int Terminator, class Metadata>
 META_MATCH_ALWAYS_INLINE auto radix_index(std::string_view input) noexcept -> std::size_t {
   using prefix = radix_prefix<Metadata>;
   constexpr auto plan = prefix::plan;
   if constexpr (!prefix::enabled) {
     return find_index<Terminator, Metadata>(input);
+  } else if constexpr (common_spelling<Metadata>::enabled) {
+    return common_spelling<Metadata>::template lookup<Terminator>(input, std::make_index_sequence<plan.used + 1>{});
   } else {
     if (input.size() <= plan.digits[plan.used - 1].pos) return no_index;
     std::size_t slot = 0;
@@ -509,7 +568,11 @@ META_MATCH_ALWAYS_INLINE auto invoke_index(std::size_t idx, Tuple& handlers,
     return invoke_index<Metadata, Begin + half>(
         idx, handlers, commit, std::make_index_sequence<sizeof...(I) - half>{});
   } else {
-    commit(Metadata::keys[idx].size());
+    if constexpr (!std::is_same_v<Commit, no_commit>) {
+      if constexpr (common_spelling<Metadata>::enabled)
+        commit(common_spelling<Metadata>::key.size());
+      else commit(Metadata::keys[idx].size());
+    }
     (void)((idx == Begin + I && (std::get<Begin + I>(handlers)(), true)) || ...);
     return true;
   }
