@@ -45,7 +45,7 @@ int main(int argc, char** argv) {
     } else if (mode == "late") {
       // A byte absent from every fixture; preserve the length and shared prefix.
       key.back() = '~';
-    } else if (mode != "hits") {
+    } else if (mode != "hits" && mode != "quoted_hits") {
       return 2;
     }
     queries.push_back(std::move(key));
@@ -61,7 +61,7 @@ int main(int argc, char** argv) {
   for (std::size_t i = 0; i < keys.size(); ++i)
     if (lookup(keys[i]) != i) throw std::runtime_error("wrong hit index");
   if (lookup({}) != keys.size()) throw std::runtime_error("unexpected empty-key hit");
-  if (mode == "quoted_mixed") {
+  if (mode == "quoted_mixed" || mode == "quoted_hits") {
     expected = 0;
     for (auto& query : queries) {
       const auto index = lookup(query);

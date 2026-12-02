@@ -17,8 +17,8 @@ import uuid
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PIN = "bc55f19d8d55a62b7d491eb3cb79e8de63970f5f"
-HEADERS = {"meta": "meta_match.hh", "glaze": "glaze_lookup.hh"}
-MODES = ("hits", "hot", "mixed", "late", "longer", "quoted_mixed")
+HEADERS = {"meta": "meta_match.hh", "glaze": "glaze_bench.hh"}
+MODES = ("hits", "hot", "mixed", "late", "longer", "quoted_mixed", "quoted_hits")
 
 
 def fixtures():
@@ -58,15 +58,9 @@ def driver(keys, strategy, baseline=False, quoted=False):
     if baseline:
         return source + '  return key.size() + keys.size();\n}\n'
     if strategy == "glaze" and quoted:
-        return source + """  const auto end = key.find('"');
-  if (end == key.npos) return keys.size();
-  const auto index = lookup_glaze::lookup<keys>(key.substr(0, end));
-  if (index < keys.size()) key.remove_prefix(end + 1);
-  return index;
-}
-"""
+        return source + '  return glaze_bench::field<keys>(key);\n}\n'
     if strategy == "glaze":
-        return source + '  return lookup_glaze::lookup<keys>(key);\n}\n'
+        return source + '  return glaze_bench::sized<keys>(key);\n}\n'
     match = ("meta_match::match(key, handlers);" if not quoted else
              """meta_match::match_terminated<'"'>(key, handlers, [&](std::size_t n) { key.remove_prefix(n + 1); });""")
     handlers = [f'    meta_match::make_handler<{json.dumps(k)}>([&] {{ index = {i}; }})'
@@ -79,12 +73,26 @@ def execute(command):
     return subprocess.run(command, check=True, text=True, stdout=subprocess.PIPE).stdout.strip()
 
 
+def check_public_parser(keys, flags, folder, quoted):
+    # Each name maps to its own integer slot so read_json reveals the selected member.
+    members = [f'keys[{i}], [](OracleObject& o) -> int& {{ return o.values[{i}]; }}'
+               for i in range(len(keys))]
+    (folder / "object_meta.hh").write_text(
+        'struct OracleObject { std::array<int, keys.size()> values{}; };\n'
+        'template <> struct glz::meta<OracleObject> {\n'
+        '  static constexpr auto value = glz::object(' + ',\n'.join(members) + ');\n};\n')
+    # Link the standalone field adapter here. Timed oracle runs use the upstream adapter.
+    execute([*flags, "-ULOOKUP_ORACLE", "-I", folder, HERE / "parser_oracle.cc",
+             quoted, "-o", folder / "parser_oracle"])
+    execute([folder / "parser_oracle"])
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--cxx", default=os.environ.get("CXX", "clang++"))
     ap.add_argument("--runs", type=int, default=5)
     ap.add_argument("--out", required=True, type=Path)
-    ap.add_argument("--oracle", type=Path, help="verify plans against the pinned Glaze checkout")
+    ap.add_argument("--oracle", type=Path, help="verify plans and time the actual pinned Glaze headers")
     args = ap.parse_args()
     if args.runs < 1:
         ap.error("--runs must be positive")
@@ -95,11 +103,15 @@ def main():
     args.out.mkdir(parents=True)
     flags = [args.cxx, "-std=c++23", "-O3", "-DNDEBUG", "-fno-lto", "-I", str(ROOT), "-I", str(HERE)]
     paths = {"meta": ROOT / HEADERS["meta"], "glaze": HERE / HEADERS["glaze"]}
+    if args.oracle:
+        flags.extend(["-DLOOKUP_ORACLE", "-I", str(args.oracle.resolve() / "include")])
     datasets = fixtures()
     metadata = dict(compiler=execute([args.cxx, "--version"]), machine=platform.machine(),
                     platform=platform.platform(), flags=flags[1:5], runs=args.runs, glaze=PIN,
-                    oracle=bool(args.oracle), fixtures=datasets,
-                    header_sha256={k: hashlib.sha256(v.read_bytes()).hexdigest() for k, v in paths.items()})
+                    oracle=bool(args.oracle), glaze_backend="upstream" if args.oracle else "standalone", fixtures=datasets,
+                    header_sha256={k: hashlib.sha256(v.read_bytes()).hexdigest() for k, v in {
+                        **paths, "glaze_sized_port": HERE / "glaze_lookup.hh",
+                        "glaze_unsized_port": HERE / "glaze_unsized.hh"}.items()})
     (args.out / "manifest.json").write_text(json.dumps(metadata, indent=2) + "\n")
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
@@ -121,8 +133,6 @@ def main():
             probe = folder / "plan.cc"
             probe.write_text('#include "keys.hh"\n#include "plan.hh"\n')
             cmd = [*flags, probe, "-o", folder / "plan"]
-            if args.oracle:
-                cmd.extend(["-DLOOKUP_ORACLE", "-I", args.oracle.resolve() / "include"])
             execute(cmd)
             plan = execute([folder / "plan"])
             plans.append((label, plan))
@@ -137,16 +147,21 @@ def main():
                 binary = folder / name
                 quoted = folder / (name + "-quoted.cc")
                 quoted.write_text(driver(keys, name, quoted=True))
+                if name == "glaze" and args.oracle:
+                    check_public_parser(keys, flags, folder, quoted)
                 execute([*flags, source, quoted, folder / "runtime.o", "-o", binary])
                 for mode in MODES:
                     execute([binary, mode])  # warmup and correctness checks
                     timings.append((label, name, mode, binary))
+                quoted_base = folder / (name + "-quoted-base.cc")
+                quoted_base.write_text(driver(keys, name, baseline=True, quoted=True))
                 for phase in ("syntax", "object"):
                     opts = ["-fsyntax-only"] if phase == "syntax" else ["-c", "-o", folder / "measure.o"]
                     cmd = [*flags, "-include-pch", pch[name], *opts]
-                    builds.append((label, name, phase, cmd, source, base))
-                    execute([*cmd, source])
-                    execute([*cmd, base])
+                    for prefix, unit, control in (("", source, base), ("quoted_", quoted, quoted_base)):
+                        builds.append((label, name, prefix + phase, cmd, unit, control))
+                        execute([*cmd, unit])
+                        execute([*cmd, control])
         (args.out / "plans.csv").write_text("dataset,glaze_plan\n" +
                                             "".join(f"{k},{v}\n" for k, v in plans))
         rng = random.Random(20261202)
