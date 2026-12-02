@@ -477,6 +477,22 @@ void custom_entry_tests() {
   oracle("forever", longer_array, log);
   oracle("fore", longer_array, log);
   guard_tests(longer_array, log);
+  // Only the first route byte is needed to isolate the singleton.
+  auto isolated = std::tuple{CustomEntry<"ax", "ab">{&log, 0}};
+  log = {};
+  check(match("ab", isolated) && log.calls == 1, "isolated foreign view");
+  // A competing prefix forces the next literal byte to participate.
+  auto competing = std::tuple{CustomEntry<"ax", "ab">{&log, 0},
+                              CustomEntry<"ac", "ac">{&log, 1}};
+  log = {};
+  check(!match("ab", competing) && !match("ax", competing) && log.calls == 0,
+        "unreachable foreign view stays unreachable");
+  check(match("ac", competing) && log.id == 1 && log.calls == 1, "reachable sibling");
+  auto exhausted = std::tuple{CustomEntry<"a", "ab">{&log, 0},
+                              CustomEntry<"ac", "ac">{&log, 1}};
+  check(!match("ab", exhausted) && log.calls == 1, "exhausted foreign route stays bounded");
+  auto first_differs = std::tuple{CustomEntry<"x", "a">{&log, 0}};
+  check(!match("a", first_differs) && log.calls == 1, "a singleton still needs its first route byte");
   std::cout << "custom view/foreign literal/const references: covered\n";
 }
 
@@ -501,10 +517,6 @@ void exhaustive_small_inputs() {
     }
   }
 }
-
-// These implementation-specific assertions intentionally pin the final small
-// cached shared-prefix policy. Define META_MATCH_TEST_NO_PREFIX_DETAILS to run only
-// public-contract tests against a header with different private internals.
 
 // Unlike the normal oracle, the legacy overload also imposes N as a lower
 // length bound. Everything else must still compare the entire authoritative key.

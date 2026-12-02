@@ -61,22 +61,10 @@ python3 -c 'import subprocess; subprocess.run(["make", "test"], check=True)'
   including cv/ref-qualified custom entries, ended-key versus actual-NUL byte
   handling, array-like literals, reordered const references, empty selections,
   and original-object/callable identity.
-- Final small cached PREFIX fixtures: deliberately shuffled sparse ASCII and
-  binary keys (empty, NUL, control, DEL, `0x80`, `0xff`), depth-three proof
-  terminals and ordinary full-equality leaves. The same exact-identity oracle,
-  exhaustive byte substitutions, mutations, random inputs, and protected pages
-  apply to these selected schemas. Deterministic accepted-prefix extensions
-  exercise unsupported lengths through 40 without assuming a root length guard.
-  Legacy depths 0/2/3/4/200 use a full-key/lower-length-bound oracle, including
-  substitutions before the requested depth and protected-page short/empty views.
-  Selected move-only and copy-tracked terminal/leaf routes cover value/reference,
-  temporary and moved tuples, retained original state, and miss side effects.
-- Implementation-specific cached PREFIX assertions pin sparse-density selection
-  (including its strict threshold), 16/17-key and 16/17-byte boundaries, the
-  pairwise LCP=3/4 depth safeguard (including NUL), and rejection of sparse
-  groups sharing eight bytes. Cached counts, original-index children, and
-  terminal-versus-actual-NUL handling are checked directly. The rejected deep
-  schema also receives runtime oracle/mutation/protected-page coverage.
+- Shuffled shared-prefix ASCII and binary keys, long common prefixes, length
+  extensions through 40 bytes, and legacy depths 0/2/3/4/200.
+- Foreign route isolation, competing prefixes, exhausted literals, and an
+  authoritative spelling that disagrees with the first routing byte.
 - POSIX protected pages before and after inputs (including nonterminated exact
   keys, short prefixes, wrong final bytes, and inaccessible-pointer empty views).
   Unsupported platforms report a skip and still run all portable tests.

@@ -1,7 +1,7 @@
 # MetaMatch
 
 `meta_match` is a header-only C++20 dispatcher for string keys known at compile
-time. It emits length/byte `switch` branches and calls the selected nullary
+time. It generates comparisons and calls the selected nullary
 handler directly, without a runtime hash table or indirect handler table.
 
 ## Quick Example
@@ -25,47 +25,17 @@ returns `false` without invoking any handler. The tuple holds the callables;
 dispatch does not copy or move them. Mutable, stateful and move-only callables
 are supported, and handler exceptions propagate to the caller.
 
-## Optimized Dispatch
+## Dispatch
 
-For canonical entries, planning depends on the ordered **keys**, not callable
-types. Entries made with `make_handler` are canonical; a custom entry can use
-this route when its `literal()` is a `StringLiteral` and `view()` equals that
-literal's view. Other custom entries use the compatibility path below.
-Different callable tuples with the same ordered canonical keys reuse the
-key-planning specialization, though handler code still needs code generation.
+The dispatcher sorts compile-time keys by length, then by spelling. It checks
+the first byte against the set of possible initial bytes, then searches the
+sorted keys and invokes the matching handler by its original tuple index.
+Callable types do not participate in the search plan.
 
-### General Length/Discriminator Route
-
-The general key-only planner partitions keys by exact length and selects
-discriminating byte positions within each partition. Selection favors more
-distinct byte values, with partition balance breaking ties; it need not walk a
-shared prefix one byte at a time. Plan construction is iterative, so a long
-shared prefix does not itself cause recursive constexpr traversal.
-
-Its runtime path is:
-
-1. For nonempty input, reject a first byte absent from the nonempty keys.
-2. Select an exact-length partition. Lengths 0 through 64 use a switch; longer
-   key lengths use generated equality branches.
-3. Switch on the planned discriminator bytes to narrow the candidates.
-4. Verify the entire selected key with string equality, then invoke its stored
-   handler directly with `std::get<index>(handlers)()`.
-
-Metadata guides code generation; dispatch does not interpret a runtime trie or
-scan a runtime candidate list. Discriminator bytes alone do not prove equality.
-Compiler decisions about jump tables, bit tests, comparisons and inlining depend
-on compiler, optimization flags and key set; source-level switches are not an
-assembly-shape or latency guarantee.
-
-### Custom Entries and Legacy Calls
-
-Noncanonical custom entries retain sequential `literal()`-byte routing, with
-bounded literal indexing and complete equality against the authoritative
-`view()` before invocation, including at terminals. This compatibility path is
-not the callable-independent canonical planner. Custom entries with differing
-literal and view bytes must still satisfy the existing literal-routing contract;
-arbitrary inconsistencies are not a supported alternative key representation.
-Duplicate authoritative views are rejected globally for compatibility tuples.
+Custom entries keep their original literal-routing semantics. A foreign
+`view()` that differs from its `literal()` can match if the matching routing
+prefix already isolates the entry. The library checks this once at compile
+time. Built-in handlers use their key literal for both.
 
 The legacy reference-tuple `match<N>` overload treats `N` as a lower bound on
 input length, not permission to trust an unchecked prefix. Shorter inputs miss;
