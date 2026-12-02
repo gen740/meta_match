@@ -272,24 +272,36 @@ inline constexpr auto discriminant = []() consteval {
   return split;
 }();
 
-template <class Schema, std::size_t Begin, std::size_t End, class Tuple>
-META_MATCH_ALWAYS_INLINE auto dispatch_range(std::string_view input, Tuple& handlers) -> bool {
+template <class Schema, std::size_t Begin, std::size_t End>
+META_MATCH_ALWAYS_INLINE auto lookup(std::string_view input) -> std::size_t {
   if constexpr (End == Begin) {
-    return false;
+    return no_index;
   } else if constexpr (End == Begin + 1) {
     constexpr auto leaf = Schema::entries[Begin];
-    if constexpr (!Schema::reachable(leaf.index)) return false;
-    if (input != leaf.key) return false;
-    std::get<leaf.index>(handlers)();
-    return true;
+    if constexpr (!Schema::reachable(leaf.index)) return no_index;
+    if (input != leaf.key) return no_index;
+    return leaf.index;
   } else {
     constexpr auto split = discriminant<Schema, Begin, End>;
     if constexpr (split.position != no_index) {
-      if (input.size() != Schema::entries[Begin].key.size()) return false;
+      if (input.size() != Schema::entries[Begin].key.size()) return no_index;
     }
     if (!split.upper(input))
-      return dispatch_range<Schema, Begin, split.middle>(input, handlers);
-    return dispatch_range<Schema, split.middle, End>(input, handlers);
+      return lookup<Schema, Begin, split.middle>(input);
+    return lookup<Schema, split.middle, End>(input);
+  }
+}
+
+// Split very wide tuples to stay within the compiler's fold-expression depth.
+template <std::size_t Base = 0, class Tuple, std::size_t... I>
+META_MATCH_ALWAYS_INLINE auto invoke(std::size_t index, Tuple& handlers, std::index_sequence<I...>) -> bool {
+  if constexpr (sizeof...(I) > 256) {
+    constexpr auto half = sizeof...(I) / 2;
+    if (index < Base + half)
+      return invoke<Base>(index, handlers, std::make_index_sequence<half>{});
+    return invoke<Base + half>(index, handlers, std::make_index_sequence<sizeof...(I) - half>{});
+  } else {
+    return ((index == Base + I && (static_cast<void>(std::get<Base + I>(handlers)()), true)) || ...);
   }
 }
 
@@ -299,7 +311,8 @@ META_MATCH_ALWAYS_INLINE auto dispatch(std::string_view input, std::tuple<Entrie
                       views<spelling<std::remove_cvref_t<Entries>>::route...>>;
   if constexpr (keys::unique) {
     if (!input.empty() && !keys::first_bytes[static_cast<unsigned char>(input.front())]) return false;
-    return dispatch_range<keys, 0, sizeof...(Entries)>(input, handlers);
+    const auto index = lookup<keys, 0, sizeof...(Entries)>(input);
+    return invoke(index, handlers, std::index_sequence_for<Entries...>{});
   } else {
     static_assert(keys::unique, "duplicated meta::match key");
     return false;
