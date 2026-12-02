@@ -103,6 +103,11 @@ measurements; evidence locations are in the [optimization summary](artifacts/opt
 
 ## Benchmark Comparisons
 
+[The main-dispatch comparison](artifacts/simplify-main/README.md) gives the
+runtime and compile times for main, prefix removal, whole-key binary search,
+and the current bit search on 16 key sets. The reports below describe earlier
+header revisions.
+
 ### Compile Drivers
 
 `_ct_meta.cc`, `_ct_if.cc` and `_ct_glaze.cc` share the root fixture
