@@ -503,15 +503,13 @@ void exhaustive_small_inputs() {
 }
 
 #ifndef META_MATCH_TEST_NO_PREFIX_DETAILS
-template<meta_match::StringLiteral... Keys>
-using PrefixMetadata = meta_match::detail::key_metadata<Keys...>;
+using meta_match::detail::compiled_trie;
 
 void prefix_policy_tests() {
   // Cached children retain original (not sorted or subtuple-local) indices.
   // Ended keys must not count as actual NUL-byte candidates.
-  using Binary = PrefixMetadata<"\xff\0", "\0x\0", "", "\x01z", "\0", "\xff",
-                                "zaaa", "za", "\0x", "zaa", "\x80", "\x7f\0">;
-  constexpr auto& binary = Binary::nodes;
+  constexpr auto& binary = compiled_trie<"\xff\0", "\0x\0", "", "\x01z", "\0", "\xff",
+                                "zaaa", "za", "\0x", "zaa", "\x80", "\x7f\0">.nodes;
   constexpr auto root = binary[0];
   static_assert(root.terminal == 2 && root.child_count == 6);
   constexpr auto zero = binary[root.first_child];
@@ -522,11 +520,11 @@ void prefix_policy_tests() {
   constexpr auto zero_x = binary[zero.first_child];
   static_assert(zero_x.byte == 'x' && zero_x.terminal == 8 && zero_x.child_count == 1);
   static_assert(binary[zero_x.first_child].byte == 0 && binary[zero_x.first_child].terminal == 1);
-  using ASCII = PrefixMetadata<"z", "abcY", "", "abc", "abcX", "m-end">;
-  constexpr auto a = ASCII::nodes[ASCII::nodes[0].first_child];
+  constexpr auto& ascii = compiled_trie<"z", "abcY", "", "abc", "abcX", "m-end">.nodes;
+  constexpr auto a = ascii[ascii[0].first_child];
   static_assert(a.byte == 'a' && a.split_pos == 3 && a.terminal == 3 && a.child_count == 2);
-  static_assert(ASCII::nodes[a.first_child].byte == 'X' && ASCII::nodes[a.first_child].terminal == 4);
-  static_assert(ASCII::nodes[a.first_child + 1].byte == 'Y' && ASCII::nodes[a.first_child + 1].terminal == 1);
+  static_assert(ascii[a.first_child].byte == 'X' && ascii[a.first_child].terminal == 4);
+  static_assert(ascii[a.first_child + 1].byte == 'Y' && ascii[a.first_child + 1].terminal == 1);
   std::cout << "compressed trie splits, terminals and original indices: covered\n";
 }
 #else
@@ -692,9 +690,9 @@ void cached_prefix_tests() {
   std::cout << "compressed trie: sparse ASCII/binary/terminals/bounds/legacy/callables covered\n";
 }
 
-// The two A keys collide in the prefix table. The longer spelling comes first
+// The two A keys share the same eight-byte prefix. The longer spelling comes first
 // in declaration order, and contains the terminator used by the object reader.
-void radix_tests() {
+void shared_prefix_tests() {
   Log log;
   auto handlers = std::tuple{
       make_handler<"A0000000\"x">(Hit{&log, 0}), make_handler<"G0000000">(Hit{&log, 1}),
@@ -703,8 +701,11 @@ void radix_tests() {
       make_handler<"E0000000">(Hit{&log, 6}), make_handler<"F0000000">(Hit{&log, 7})};
 #ifndef META_MATCH_TEST_NO_PREFIX_DETAILS
   std::apply([]<class... H>(const H&...) {
-    using prefix = meta_match::detail::radix_prefix<PrefixMetadata<H::literal()...>>;
-    static_assert(prefix::enabled && prefix::plan.slots == 7 && prefix::largest == 2);
+    constexpr auto& tree = compiled_trie<H::literal()...>;
+    static_assert(tree.find("A0000000") == 2);
+    static_assert(tree.find("A0000000\"x") == 0);
+    static_assert(tree.find("A0000000\"x\"", '"') == 2);
+    static_assert(tree.find("A0000001") == meta_match::detail::no_index);
   }, handlers);
 #endif
   mutations(handlers, log);
@@ -713,10 +714,10 @@ void radix_tests() {
     log = {};
     std::size_t commits = 0;
     const bool found = meta_match::match_terminated<'"'>(input, handlers, [&](std::size_t n) {
-      check(log.calls == 0 && ++commits == 1 && n == 8, "radix commits before the handler");
+      check(log.calls == 0 && ++commits == 1 && n == 8, "trie commits before the handler");
     });
     check(found == (expected >= 0) && log.id == expected && log.calls == int(found) &&
-          commits == std::size_t(found), "radix field identity and cursor commit");
+          commits == std::size_t(found), "trie field identity and cursor commit");
   };
   auto exercise = [&](std::string_view input, int expected) {
     field(input, expected);
@@ -732,8 +733,8 @@ void radix_tests() {
   exercise("", -1);
   log = {};
   check(meta_match::match_terminated<'\0'>(std::string_view("A0000000\"x\0", 11), handlers,
-        [](std::size_t n) { check(n == 10, "radix long candidate length"); }) && log.id == 0,
-        "radix can select the longer candidate with a different terminator");
+        [](std::size_t n) { check(n == 10, "trie long candidate length"); }) && log.id == 0,
+        "trie can select the longer candidate with a different terminator");
 }
 
 void terminated_tests() {
@@ -778,7 +779,7 @@ void terminated_tests() {
 } // namespace
 
 int main() {
-  radix_tests();
+  shared_prefix_tests();
   terminated_tests();
   Log log;
   std::tuple<> empty;

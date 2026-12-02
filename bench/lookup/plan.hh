@@ -1,6 +1,5 @@
 // Compiled once per fixture, outside timed regions.
 #include "glaze_lookup.hh"
-#include "meta_match.hh"
 #include <iostream>
 #include <string>
 #ifdef LOOKUP_ORACLE
@@ -66,14 +65,5 @@ int main() {
     LOOKUP_PLAN(front_hash); LOOKUP_PLAN(full_flat);
 #undef LOOKUP_PLAN
   }
-  using prefix = meta_match::detail::radix_prefix<fixture_metadata>;
-  if constexpr (prefix::enabled) {
-    std::cout << ",radix," << prefix::plan.slots << ',' << prefix::largest << ',';
-    for (std::size_t i = 0; i < prefix::plan.used; ++i) {
-      if (i) std::cout << ' ';
-      std::cout << prefix::plan.digits[i].pos;
-    }
-  } else {
-    std::cout << ",branches,0,0,";
-  }
+  std::cout << ",trie_loop,0,0,";
 }

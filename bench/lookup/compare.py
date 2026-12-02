@@ -141,9 +141,7 @@ def main():
                 f'inline constexpr std::array<std::string_view, {len(keys)}> keys = {{{literals}}};\n'
                 f'inline constexpr std::size_t max_length = {max(map(len, keys))};\n')
             probe = folder / "plan.cc"
-            probe.write_text('#include "keys.hh"\n#include "meta_match.hh"\n'
-                             f'using fixture_metadata = meta_match::detail::key_metadata<{literals}>;\n'
-                             '#include "plan.hh"\n')
+            probe.write_text('#include "keys.hh"\n#include "plan.hh"\n')
             cmd = [*flags, probe, "-o", folder / "plan"]
             execute(cmd)
             plan, *details = execute([folder / "plan"]).split(",")

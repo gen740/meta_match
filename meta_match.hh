@@ -22,10 +22,9 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
-#include <cstdint>
-#include <cstring>
 #include <string_view>
 #include <tuple>
 #include <type_traits>
@@ -160,24 +159,6 @@ namespace detail {
 
 inline constexpr std::size_t no_index = static_cast<std::size_t>(-1);
 
-struct no_commit {
-  META_MATCH_ALWAYS_INLINE auto operator()(std::size_t) const noexcept -> void {}
-};
-
-template <StringLiteral Key, char Terminator>
-struct terminated_key {
-  static constexpr auto value = [] {
-    constexpr auto k = Key.view();
-    std::array<char, k.size() + 1> buf{};
-    for (std::size_t i = 0; i < k.size(); ++i) buf[i] = k[i];
-    buf[k.size()] = Terminator;
-    return buf;
-  }();
-  static constexpr auto view() noexcept -> std::string_view {
-    return {value.data(), value.size()};
-  }
-};
-
 // Sort indices so large schemas also fit ordinary constexpr evaluation budgets.
 template <std::size_t count>
 consteval auto sorted_indices(const std::array<std::string_view, count>& views) {
@@ -232,12 +213,43 @@ struct trie_node {
 };
 
 template <std::size_t count>
-consteval auto make_trie(const std::array<std::string_view, count>& keys,
-                         const std::array<std::size_t, count>& order) {
-  constexpr auto capacity = count == 0 ? 1 : 2 * count;
+struct trie {
+  static constexpr std::size_t capacity = count == 0 ? 1 : 2 * count;
+  std::array<std::string_view, count> keys;
   std::array<trie_node, capacity> nodes{};
+
+  // A negative terminator selects complete-view lookup. Other values are bytes.
+  constexpr auto find(std::string_view input, int terminator = -1) const noexcept -> std::size_t {
+    auto node = nodes.begin();
+    while (node->child_count != 0 && node->split_pos < input.size()) {
+      const auto byte = static_cast<unsigned char>(input[node->split_pos]);
+      if (node->terminal != no_index && byte == terminator) break;
+      const auto first = nodes.begin() + node->first_child;
+      const auto end = first + node->child_count;
+      node = std::lower_bound(first, end, byte, [](const trie_node& child, unsigned char b) {
+        return child.byte < b;
+      });
+      if (node == end || node->byte != byte) return no_index;
+    }
+    if (node->terminal == no_index) return no_index;
+    const auto key = keys[node->terminal];
+    if (terminator < 0) return input == key ? node->terminal : no_index;
+    if (input.size() <= key.size() || static_cast<unsigned char>(input[key.size()]) != terminator)
+      return no_index;
+    return input.starts_with(key) ? node->terminal : no_index;
+  }
+};
+
+template <StringLiteral... Keys>
+consteval auto make_trie() {
+  constexpr auto count = sizeof...(Keys);
+  constexpr std::array<std::string_view, count> keys{Keys.view()...};
+  constexpr auto order = sorted_indices(keys);
+  static_assert(unique_views(keys, order), "duplicated meta::match key");
+  trie<count> result{keys};
+  auto& nodes = result.nodes;
   struct range { std::size_t begin, end; };
-  std::array<range, capacity> ranges{};
+  std::array<range, trie<count>::capacity> ranges{};
   ranges[0] = {0, count};
   std::size_t used = 1;
   for (std::size_t i = 0; i < used; ++i) {
@@ -265,26 +277,13 @@ consteval auto make_trie(const std::array<std::string_view, count>& keys,
     }
     node.child_count = used - node.first_child;
   }
-  return nodes;
+  return result;
 }
 
-// Neither metadata nor candidate sets depend on callable types.
 template <StringLiteral... Keys>
-struct key_metadata {
-  static constexpr std::array<std::string_view, sizeof...(Keys)> keys{
-      Keys.view()...};
-  template <char Terminator>
-  static constexpr std::array<std::string_view, sizeof...(Keys)> terminated_keys{
-      terminated_key<Keys, Terminator>::view()...};
-  static constexpr auto order = sorted_indices(keys);
-  static_assert(unique_views(keys, order), "duplicated meta::match key");
-  static constexpr auto nodes = make_trie(keys, order);
-};
+inline constexpr auto compiled_trie = make_trie<Keys...>();
 
-// Full unsigned-byte source switches let the optimizer choose jump tables,
-// bit tests or comparisons for wide nodes (> 16 distinct outgoing bytes).
-// Absent branches never instantiate child traversal.
-// Keep the generated label lists aligned; clang-format is not idempotent here.
+// Noncanonical custom entries retain their original literal-byte routing.
 // clang-format off
 #define META_MATCH_DETAIL_16(F, B) \
   F(B) F(B + 1) F(B + 2) F(B + 3) F(B + 4) F(B + 5) F(B + 6) F(B + 7) \
@@ -300,218 +299,18 @@ struct key_metadata {
   META_MATCH_DETAIL_16(F, 0xe0) META_MATCH_DETAIL_16(F, 0xf0)
 // clang-format on
 
-// Terminator == -1 matches the complete view. Otherwise a successful match
-// must be followed by that byte. Key-only lookup does not depend on handler
-// or commit types, so one trie instantiation is shared across all callers.
-template <int Terminator, class Metadata, std::size_t Index>
-META_MATCH_ALWAYS_INLINE auto match_leaf_index(std::string_view input) noexcept
-    -> std::size_t {
-  if constexpr (Terminator < 0) {
-    constexpr auto key = Metadata::keys[Index];
-    if (input.size() != key.size()) return no_index;
-    if constexpr (key.size() > 0) {
-      if (std::memcmp(input.data(), key.data(), key.size()) != 0)
-        return no_index;
-    }
-  } else {
-    constexpr auto term =
-        Metadata::template terminated_keys<static_cast<char>(Terminator)>[Index];
-    if (input.size() < term.size() ||
-        std::memcmp(input.data(), term.data(), term.size()) != 0) {
-      return no_index;
-    }
-  }
-  return Index;
-}
-
-template <int Terminator, class Metadata, std::size_t Index = 0>
-META_MATCH_ALWAYS_INLINE auto find_index(std::string_view input) noexcept -> std::size_t {
-  constexpr auto node = Metadata::nodes[Index];
-  if constexpr (node.child_count == 0) {
-    if constexpr (node.terminal == no_index) return no_index;
-    else return match_leaf_index<Terminator, Metadata, node.terminal>(input);
-  } else {
-    constexpr auto pos = node.split_pos;
-    if constexpr (node.terminal != no_index) {
-      if constexpr (Terminator < 0) {
-        if (input.size() == pos)
-          return match_leaf_index<Terminator, Metadata, node.terminal>(input);
-      } else if (input.size() > pos && static_cast<unsigned char>(input[pos]) == Terminator) {
-        return match_leaf_index<Terminator, Metadata, node.terminal>(input);
-      }
-    }
-    if (pos >= input.size()) return no_index;
-    const unsigned byte = static_cast<unsigned char>(input[pos]);
-    if constexpr (node.child_count <= 16) {
-      return [&]<std::size_t... I>(std::index_sequence<I...>) META_MATCH_ALWAYS_INLINE_ATTR {
-        auto found = no_index;
-        (void)((byte == Metadata::nodes[node.first_child + I].byte &&
-                ((found = find_index<Terminator, Metadata, node.first_child + I>(input)), true)) || ...);
-        return found;
-      }(std::make_index_sequence<node.child_count>{});
-    } else {
-      // Padding only supplies distinct switch labels outside the byte domain.
-      // Each populated label dispatches directly to its compile-time child.
-#define META_MATCH_EDGE(I)                                                               \
-  case ((I) < node.child_count ? unsigned(Metadata::nodes[node.first_child + (I)].byte)  \
-                               : 256u + (I)):                                            \
-    if constexpr ((I) < node.child_count)                                                \
-      return find_index<Terminator, Metadata, node.first_child + (I)>(input);            \
-    break;
-      switch (byte) { META_MATCH_DETAIL_BYTES(META_MATCH_EDGE) }
-#undef META_MATCH_EDGE
-    }
-    return no_index;
-  }
-}
-
-// Use a bounded radix table when a short prefix partitions the key set into
-// small buckets. All positions before the last digit are either indexed or
-// common to the whole schema, hence each bucket is contiguous in sorted order.
-struct radix_digit {
-  std::size_t pos{};
-  unsigned first{};
-  unsigned width{};
-};
-
-template <class Metadata>
-struct radix_prefix {
-  static constexpr auto& keys = Metadata::keys;
-  static constexpr auto count = keys.size();
-  struct layout {
-    std::array<radix_digit, 3> digits{};
-    std::size_t used{};
-    std::size_t slots{1};
-  };
-
-  static constexpr auto key_slot(const layout& plan, std::string_view key) noexcept -> std::size_t {
-    std::size_t slot = 0;
-    for (std::size_t d = 0; d < plan.used; ++d) {
-      const auto digit = plan.digits[d];
-      slot = slot * digit.width + (static_cast<unsigned char>(key[digit.pos]) - digit.first);
-    }
-    return slot;
-  }
-  static constexpr auto plan = [] {
-    layout result{};
-    // Keep small key sets on the generated branches. Bound both planner work
-    // and the number of slots independent of key length and alphabet.
-    if constexpr (count < 8) return result;
-    auto limit = keys.front().size();
-    for (auto key : keys) if (key.size() < limit) limit = key.size();
-    const auto budget = count >= 512 ? 4096 : 8 * count;
-    const auto start = Metadata::nodes[0].split_pos;
-    for (auto pos = start; pos < limit && pos - start < 16 && result.used < result.digits.size(); ++pos) {
-      unsigned lo = 255, hi = 0;
-      for (auto key : keys) {
-        const unsigned byte = static_cast<unsigned char>(key[pos]);
-        if (byte < lo) lo = byte;
-        if (byte > hi) hi = byte;
-      }
-      const auto width = hi - lo + 1;
-      if (width == 1) continue;
-      if (width > budget / result.slots) break;
-      result.digits[result.used++] = {pos, lo, width};
-      result.slots *= width;
-      // Stop as soon as all prefixes differ. Sorted neighbors suffice.
-      bool unique = true;
-      auto previous = key_slot(result, keys[Metadata::order[0]]);
-      for (std::size_t i = 1; i < count; ++i) {
-        const auto current = key_slot(result, keys[Metadata::order[i]]);
-        if (previous == current) {
-          unique = false;
-          break;
-        }
-        previous = current;
-      }
-      if (unique) break;
-    }
-    return result;
-  }();
-  using index_type = std::conditional_t<(count <= 255), std::uint8_t,
-                     std::conditional_t<(count <= 65535), std::uint16_t, std::size_t>>;
-  struct bucket { index_type first{}, size{}; };
-  static constexpr auto buckets = [] {
-    std::array<bucket, plan.slots> result{};
-    if constexpr (plan.used > 0) {
-      for (std::size_t i = 0; i < count; ++i) {
-        const auto key = keys[Metadata::order[i]];
-        auto& bucket = result[key_slot(plan, key)];
-        if (!bucket.size) bucket.first = static_cast<index_type>(i);
-        ++bucket.size;
-      }
-    }
-    return result;
-  }();
-  static constexpr auto largest = [] {
-    std::size_t result = 0;
-    for (auto bucket : buckets) if (bucket.size > result) result = bucket.size;
-    return result;
-  }();
-  static constexpr bool enabled = plan.used != 0 && largest <= 4;
-};
-
-template <int Terminator, class Metadata>
-META_MATCH_ALWAYS_INLINE auto radix_index(std::string_view input) noexcept -> std::size_t {
-  using prefix = radix_prefix<Metadata>;
-  constexpr auto plan = prefix::plan;
-  if constexpr (!prefix::enabled) {
-    return find_index<Terminator, Metadata>(input);
-  } else {
-    if (input.size() <= plan.digits[plan.used - 1].pos) return no_index;
-    std::size_t slot = 0;
-    for (std::size_t d = 0; d < plan.used; ++d) {
-      const auto digit = plan.digits[d];
-      const unsigned value = static_cast<unsigned char>(input[digit.pos]) - digit.first;
-      if (value >= digit.width) return no_index;
-      slot = slot * digit.width + value;
-    }
-    const auto bucket = prefix::buckets[slot];
-    constexpr auto& spellings = []() -> const auto& {
-      if constexpr (Terminator < 0) return Metadata::keys;
-      else return Metadata::template terminated_keys<static_cast<char>(Terminator)>;
-    }();
-    constexpr auto bounds = [&] {
-      auto lo = spellings.front().size(), hi = lo;
-      for (auto key : spellings) {
-        if (lo > key.size()) lo = key.size();
-        if (hi < key.size()) hi = key.size();
-      }
-      return std::pair{lo, hi};
-    }();
-    for (std::size_t i = 0; i < bucket.size; ++i) {
-      const auto index = Metadata::order[bucket.first + i];
-      const auto key = spellings[index];
-      const auto length = bounds.first == bounds.second ? bounds.first : key.size();
-      if (Terminator < 0 ? input.size() != length : input.size() < length) continue;
-      // Two bounded eight-byte loads cover every byte of an 8..16 byte key,
-      // even when the exact length is only known after reading the bucket.
-      constexpr std::size_t chunk = 8;
-      if constexpr (bounds.first != bounds.second && bounds.first >= chunk && bounds.second <= 2 * chunk) {
-        if (std::memcmp(input.data(), key.data(), chunk) == 0 &&
-            std::memcmp(input.data() + (length - chunk), key.data() + (length - chunk), chunk) == 0) return index;
-      } else if (std::memcmp(input.data(), key.data(), length) == 0) return index;
-    }
-    return no_index;
-  }
-}
-
-template <class Metadata, std::size_t Begin = 0, class Commit, class Tuple, std::size_t... I>
+template <std::size_t Begin = 0, class Tuple, std::size_t... I>
 META_MATCH_ALWAYS_INLINE auto invoke_index(std::size_t idx, Tuple& handlers,
-                                     Commit& commit, std::index_sequence<I...>)
-    -> bool {
-  if (idx == no_index) return false;
+                                         std::index_sequence<I...>) -> void {
   if constexpr (sizeof...(I) > 256) {
     // Keep large handler packs within the compiler's fold-expression limit.
     constexpr auto half = sizeof...(I) / 2;
     if (idx < Begin + half)
-      return invoke_index<Metadata, Begin>(idx, handlers, commit, std::make_index_sequence<half>{});
-    return invoke_index<Metadata, Begin + half>(
-        idx, handlers, commit, std::make_index_sequence<sizeof...(I) - half>{});
+      return invoke_index<Begin>(idx, handlers, std::make_index_sequence<half>{});
+    return invoke_index<Begin + half>(
+        idx, handlers, std::make_index_sequence<sizeof...(I) - half>{});
   } else {
-    commit(Metadata::keys[idx].size());
     (void)((idx == Begin + I && (std::get<Begin + I>(handlers)(), true)) || ...);
-    return true;
   }
 }
 
@@ -655,10 +454,11 @@ META_MATCH_ALWAYS_INLINE auto dispatch_compatibility(std::string_view c, Tuple& 
 template <class... Entries>
 META_MATCH_ALWAYS_INLINE auto dispatch_canonical(std::string_view input,
                                                  std::tuple<Entries...>& handlers) -> bool {
-  using metadata = key_metadata<std::remove_cvref_t<Entries>::literal()...>;
-  no_commit commit;
-  const auto index = radix_index<-1, metadata>(input);
-  return invoke_index<metadata>(index, handlers, commit, std::index_sequence_for<Entries...>{});
+  constexpr auto& tree = compiled_trie<std::remove_cvref_t<Entries>::literal()...>;
+  const auto index = tree.find(input);
+  if (index == no_index) return false;
+  invoke_index(index, handlers, std::index_sequence_for<Entries...>{});
+  return true;
 }
 
 template <class... Entries>
@@ -713,11 +513,12 @@ template <char Terminator, class Commit, StringLiteral... Keys, class... Fns>
 META_MATCH_ALWAYS_INLINE auto match_terminated(
     std::string_view input, std::tuple<Handler<Keys, Fns>...>& handlers,
     Commit commit) -> bool {
-  using metadata = detail::key_metadata<Keys...>;
-  const std::size_t idx =
-      detail::radix_index<static_cast<unsigned char>(Terminator), metadata>(input);
-  return detail::invoke_index<metadata>(
-      idx, handlers, commit, std::make_index_sequence<sizeof...(Keys)>{});
+  constexpr auto& tree = detail::compiled_trie<Keys...>;
+  const auto index = tree.find(input, static_cast<unsigned char>(Terminator));
+  if (index == detail::no_index) return false;
+  commit(tree.keys[index].size());
+  detail::invoke_index(index, handlers, std::index_sequence_for<Fns...>{});
+  return true;
 }
 
 /**

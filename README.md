@@ -4,9 +4,9 @@
 time. It builds a compressed sequential byte trie and calls the selected nullary
 handler directly, without a runtime hash table or indirect handler table.
 
-Read the [original byte-switch implementation and its evolution](docs/original/README.md) to follow one lookup from the recursive template to the current radix table.
+Read the [original byte-switch implementation and its evolution](docs/original/README.md) to follow the earlier byte-switch and radix implementations. This experimental branch traverses the compile-time trie value directly.
 
-For isolated compile and runtime costs across JSON, numeric, UUID and shared-prefix keys, see the [lookup comparison](bench/lookup/README.md).
+For isolated compile and runtime costs across JSON, numeric, UUID and shared-prefix keys, see the [direct-walk comparison](artifacts/constexpr-trie/README.md).
 
 ## Quick Example
 
@@ -40,26 +40,22 @@ key-planning specialization, though handler code still needs code generation.
 
 ### Compressed trie and bounded input
 
-The planner sorts key indices once, checks adjacent keys for duplicates, and
-builds the compressed trie in one constant evaluation. Each node's children
-occupy consecutive slots. The first and last key in a sorted range determine
-its common prefix, so the planner can skip directly to the next split.
-Terminals store the original declaration index.
+The ordinary handler path takes its key literals from the tuple types once.
+`make_trie<Keys...>()` sorts their declaration indices, rejects duplicates,
+and returns a value containing the original key views and a contiguous array
+of nodes. Each node records the split position, the index of any key ending
+there, and a consecutive range of children ordered by unsigned byte.
 
-For at least eight keys, the planner can combine up to three branching bytes
-into one radix-table index. For example, the 16 names `field.a.w` through
-`field.d.z` have four choices at byte 6 and four at byte 8. After checking
-those ranges, `(input[6] - 'a') * 4 + (input[8] - 'w')` indexes the 16 slots.
-Each occupied slot identifies a contiguous range of sorted candidates.
-Lookup verifies the complete spelling, including common bytes and the
-delimiter when requested. A slot may contain several keys.
+```cpp
+constexpr auto tree = meta_match::detail::make_trie<"cat", "cut", "cup">();
+static_assert(tree.find("cup") == 2);
+static_assert(tree.find("car") == meta_match::detail::no_index);
+```
 
-The planner considers the first 16 positions from the initial split and
-limits the table to the smaller of eight slots per key and 4,096 slots total.
-When no positions fit, or a slot would require more than four candidate
-checks, lookup follows the generated trie branches. Those use comparisons
-for up to 16 outgoing bytes and a switch for wider nodes.
-The header contains the implementation and requires only the C++20 standard library.
+Runtime lookup calls the same `find` with the input view. A single loop
+binary-searches each node's children, then checks the full candidate spelling.
+The tuple still holds the heterogeneous callables. Once `find` returns the
+declaration index, `match` invokes that handler. [Construction and traversal](meta_match.hh#L216-L284)
 
 `match` checks the entire supplied view. For a reader positioned just after
 an opening quote, `match_terminated` checks the key and its closing quote in
@@ -141,8 +137,7 @@ length, truncated input, and embedded NULs. [Test details](tests/README.md)
 
 ## Benchmark Comparisons
 
-The [self-contained lookup report](artifacts/lookup/README.md) measures the
-current header. The historical reports below identify their own header revisions.
+The [direct-walk comparison](artifacts/constexpr-trie/README.md) measures this branch against the [earlier radix header](artifacts/lookup/README.md). The historical reports below identify their own header revisions.
 
 ### Compile Drivers
 
