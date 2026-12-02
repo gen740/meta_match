@@ -17,7 +17,7 @@ import uuid
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PIN = "bc55f19d8d55a62b7d491eb3cb79e8de63970f5f"
-HEADERS = {"meta": "meta_match.hh", "glaze": "glaze_bench.hh", "previous": "previous_meta_match.hh"}
+HEADERS = {"meta": "meta_match.hh", "glaze": "glaze_bench.hh", "previous": "previous_meta_match.hh", "reference": "reference_meta_match.hh"}
 MODES = ("hits", "hot", "mixed", "late", "longer", "quoted_mixed", "quoted_hits")
 
 
@@ -94,9 +94,13 @@ def main():
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--oracle", type=Path, help="verify plans and time the actual pinned Glaze headers")
     ap.add_argument("--previous-header", type=Path, help="also measure an earlier standalone meta_match header")
+    ap.add_argument("--reference-header", type=Path, help="also measure a second standalone meta_match header")
     args = ap.parse_args()
-    if args.previous_header and not args.previous_header.is_file():
-        ap.error("--previous-header must name a file")
+    references = {name: header for name, header in
+                  (("previous", args.previous_header), ("reference", args.reference_header)) if header}
+    for name, header in references.items():
+        if not header.is_file():
+            ap.error(f"--{name}-header must name a file")
     if args.runs < 1:
         ap.error("--runs must be positive")
     if args.oracle and execute(["git", "-C", args.oracle, "rev-parse", "HEAD"]) != PIN:
@@ -106,8 +110,7 @@ def main():
     args.out.mkdir(parents=True)
     flags = [args.cxx, "-std=c++23", "-O3", "-DNDEBUG", "-fno-lto", "-I", str(ROOT), "-I", str(HERE)]
     paths = {"meta": ROOT / HEADERS["meta"], "glaze": HERE / HEADERS["glaze"]}
-    if args.previous_header:
-        paths["previous"] = args.previous_header.resolve()
+    paths.update(references)
     if args.oracle:
         flags.extend(["-DLOOKUP_ORACLE", "-I", str(args.oracle.resolve() / "include")])
     datasets = fixtures()
@@ -120,10 +123,11 @@ def main():
     (args.out / "manifest.json").write_text(json.dumps(metadata, indent=2) + "\n")
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        if args.previous_header:
-            previous = work / HEADERS["previous"]
-            previous.write_bytes(paths["previous"].read_bytes())
-            paths["previous"] = previous
+        for name, source in references.items():
+            snapshot = work / HEADERS[name]
+            snapshot.write_bytes(source.read_bytes())
+            paths[name] = snapshot
+        if references:
             flags.extend(["-I", str(work)])
         builds, timings, plans = [], [], []
         pch = {}

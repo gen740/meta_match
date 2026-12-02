@@ -65,5 +65,5 @@ int main() {
     LOOKUP_PLAN(front_hash); LOOKUP_PLAN(full_flat);
 #undef LOOKUP_PLAN
   }
-  std::cout << ",trie_loop,0,0,";
+  std::cout << ",uniform_branches,0,0,";
 }

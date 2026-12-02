@@ -4,9 +4,9 @@
 time. It builds a compressed sequential byte trie and calls the selected nullary
 handler directly, without a runtime hash table or indirect handler table.
 
-Read the [original byte-switch implementation and its evolution](docs/original/README.md) to follow the earlier byte-switch and radix implementations. This experimental branch traverses the compile-time trie value directly.
+Read the [original byte-switch implementation and its evolution](docs/original/README.md) to follow the earlier byte-switch and radix implementations. This experimental branch expands the existing edges of each node in the compile-time trie.
 
-For isolated compile and runtime costs across JSON, numeric, UUID and shared-prefix keys, see the [direct-walk comparison](artifacts/constexpr-trie/README.md).
+For isolated compile and runtime costs across JSON, numeric, UUID and shared-prefix keys, see the [three-way trie comparison](artifacts/uniform-trie/README.md).
 
 ## Quick Example
 
@@ -47,15 +47,22 @@ of nodes. Each node records the split position, the index of any key ending
 there, and a consecutive range of children ordered by unsigned byte.
 
 ```cpp
-constexpr auto tree = meta_match::detail::make_trie<"cat", "cut", "cup">();
-static_assert(tree.find("cup") == 2);
-static_assert(tree.find("car") == meta_match::detail::no_index);
+constexpr auto& tree = meta_match::detail::compiled_trie<"cat", "cut", "cup">;
+static_assert(meta_match::detail::find_in_trie<tree>("cup") == 2);
+static_assert(meta_match::detail::find_in_trie<tree>("car") == meta_match::detail::no_index);
 ```
 
-Runtime lookup calls the same `find` with the input view. A single loop
-binary-searches each node's children, then checks the full candidate spelling.
-The tuple still holds the heterogeneous callables. Once `find` returns the
-declaration index, `match` invokes that handler. [Construction and traversal](meta_match.hh#L216-L284)
+For these keys, the first distinguishing byte is at index 1. An `a` leaves
+one candidate, `cat`. A `u` leads to index 2, where `t` selects `cut` and
+`p` selects `cup`. The leaf checks the complete spelling, so `bat` misses
+even though the root skipped the common `c`.
+
+`find_in_trie<Tree, Terminator, Index>` takes the node index as a template
+argument. At each split it expands a short-circuit comparison for each
+existing child. The child indices and byte labels are constants. The compiler
+can turn these comparisons into branches or a jump table. After verification,
+`match` uses the declaration index to invoke the corresponding handler.
+[Construction and traversal](meta_match.hh#L216-L292)
 
 `match` checks the entire supplied view. For a reader positioned just after
 an opening quote, `match_terminated` checks the key and its closing quote in
@@ -137,7 +144,7 @@ length, truncated input, and embedded NULs. [Test details](tests/README.md)
 
 ## Benchmark Comparisons
 
-The [direct-walk comparison](artifacts/constexpr-trie/README.md) measures this branch against the [earlier radix header](artifacts/lookup/README.md). The historical reports below identify their own header revisions.
+The [three-way trie comparison](artifacts/uniform-trie/README.md) compares this branch, the direct walk, and the earlier radix header with the same drivers. The historical reports below identify their own header revisions.
 
 ### Compile Drivers
 

@@ -22,7 +22,6 @@
 
 #pragma once
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <string_view>
@@ -217,27 +216,6 @@ struct trie {
   static constexpr std::size_t capacity = count == 0 ? 1 : 2 * count;
   std::array<std::string_view, count> keys;
   std::array<trie_node, capacity> nodes{};
-
-  // A negative terminator selects complete-view lookup. Other values are bytes.
-  constexpr auto find(std::string_view input, int terminator = -1) const noexcept -> std::size_t {
-    auto node = nodes.begin();
-    while (node->child_count != 0 && node->split_pos < input.size()) {
-      const auto byte = static_cast<unsigned char>(input[node->split_pos]);
-      if (node->terminal != no_index && byte == terminator) break;
-      const auto first = nodes.begin() + node->first_child;
-      const auto end = first + node->child_count;
-      node = std::lower_bound(first, end, byte, [](const trie_node& child, unsigned char b) {
-        return child.byte < b;
-      });
-      if (node == end || node->byte != byte) return no_index;
-    }
-    if (node->terminal == no_index) return no_index;
-    const auto key = keys[node->terminal];
-    if (terminator < 0) return input == key ? node->terminal : no_index;
-    if (input.size() <= key.size() || static_cast<unsigned char>(input[key.size()]) != terminator)
-      return no_index;
-    return input.starts_with(key) ? node->terminal : no_index;
-  }
 };
 
 template <StringLiteral... Keys>
@@ -283,21 +261,33 @@ consteval auto make_trie() {
 template <StringLiteral... Keys>
 inline constexpr auto compiled_trie = make_trie<Keys...>();
 
-// Noncanonical custom entries retain their original literal-byte routing.
-// clang-format off
-#define META_MATCH_DETAIL_16(F, B) \
-  F(B) F(B + 1) F(B + 2) F(B + 3) F(B + 4) F(B + 5) F(B + 6) F(B + 7) \
-  F(B + 8) F(B + 9) F(B + 10) F(B + 11) F(B + 12) F(B + 13) F(B + 14) F(B + 15)
-#define META_MATCH_DETAIL_BYTES(F) \
-  META_MATCH_DETAIL_16(F, 0x00) META_MATCH_DETAIL_16(F, 0x10) \
-  META_MATCH_DETAIL_16(F, 0x20) META_MATCH_DETAIL_16(F, 0x30) \
-  META_MATCH_DETAIL_16(F, 0x40) META_MATCH_DETAIL_16(F, 0x50) \
-  META_MATCH_DETAIL_16(F, 0x60) META_MATCH_DETAIL_16(F, 0x70) \
-  META_MATCH_DETAIL_16(F, 0x80) META_MATCH_DETAIL_16(F, 0x90) \
-  META_MATCH_DETAIL_16(F, 0xa0) META_MATCH_DETAIL_16(F, 0xb0) \
-  META_MATCH_DETAIL_16(F, 0xc0) META_MATCH_DETAIL_16(F, 0xd0) \
-  META_MATCH_DETAIL_16(F, 0xe0) META_MATCH_DETAIL_16(F, 0xf0)
-// clang-format on
+// Child indices are constants, so the compiler sees the outgoing byte tests
+// and their targets together. The same expansion applies at every node.
+template <auto& Tree, int Terminator = -1, std::size_t Index = 0>
+constexpr auto find_in_trie(std::string_view input) noexcept -> std::size_t {
+  constexpr auto node = Tree.nodes[Index];
+  if constexpr (node.terminal != no_index) {
+    constexpr auto key = Tree.keys[node.terminal];
+    if constexpr (Terminator < 0) {
+      if (input == key) return node.terminal;
+    } else if (input.size() > key.size() &&
+               static_cast<unsigned char>(input[key.size()]) == Terminator &&
+               input.starts_with(key)) {
+      return node.terminal;
+    }
+  }
+  if constexpr (node.child_count != 0) {
+    if (input.size() <= node.split_pos) return no_index;
+    const auto byte = static_cast<unsigned char>(input[node.split_pos]);
+    auto result = no_index;
+    [&]<std::size_t... I>(std::index_sequence<I...>) {
+      (void)((byte == Tree.nodes[node.first_child + I].byte &&
+        (result = find_in_trie<Tree, Terminator, node.first_child + I>(input), true)) || ...);
+    }(std::make_index_sequence<node.child_count>{});
+    return result;
+  }
+  return no_index;
+}
 
 template <std::size_t Begin = 0, class Tuple, std::size_t... I>
 META_MATCH_ALWAYS_INLINE auto invoke_index(std::size_t idx, Tuple& handlers,
@@ -429,33 +419,29 @@ META_MATCH_ALWAYS_INLINE auto dispatch_compatibility(std::string_view c, Tuple& 
     return false;
   }
   using node = compatibility_node<Tuple, N, Indices>;
-#define META_MATCH_DETAIL_COMPAT(C)                                     \
-  case C: {                                                            \
-    if constexpr (node::counts[C] != 0) {                              \
-      constexpr auto next = node::template candidates<C>();            \
-      if constexpr (next.size() == 1) {                                \
-        return compatibility_leaf<next[0]>(c, a);                      \
-      } else {                                                         \
-        return dispatch_compatibility<N + 1, next>(c, a);              \
-      }                                                                \
-    } else {                                                           \
-      return false;                                                    \
-    }                                                                  \
-  }
-  // Sequential literal routing preserves the old custom-entry semantics;
-  // neither view lengths nor view bytes are substituted as routing keys.
-  switch (static_cast<unsigned char>(c[N])) {
-    META_MATCH_DETAIL_BYTES(META_MATCH_DETAIL_COMPAT)
-  }
-#undef META_MATCH_DETAIL_COMPAT
-  return false;
+  const auto byte = static_cast<unsigned char>(c[N]);
+  auto visit = [&]<std::size_t Byte>() {
+    if constexpr (node::counts[Byte] != 0) {
+      if (byte == Byte) {
+        constexpr auto next = node::template candidates<Byte>();
+        if constexpr (next.size() == 1)
+          return compatibility_leaf<next[0]>(c, a);
+        else
+          return dispatch_compatibility<N + 1, next>(c, a);
+      }
+    }
+    return false;
+  };
+  return [&]<std::size_t... Byte>(std::index_sequence<Byte...>) {
+    return (visit.template operator()<Byte>() || ...);
+  }(std::make_index_sequence<256>{});
 }
 
 template <class... Entries>
 META_MATCH_ALWAYS_INLINE auto dispatch_canonical(std::string_view input,
                                                  std::tuple<Entries...>& handlers) -> bool {
   constexpr auto& tree = compiled_trie<std::remove_cvref_t<Entries>::literal()...>;
-  const auto index = tree.find(input);
+  const auto index = find_in_trie<tree>(input);
   if (index == no_index) return false;
   invoke_index(index, handlers, std::index_sequence_for<Entries...>{});
   return true;
@@ -478,9 +464,6 @@ META_MATCH_ALWAYS_INLINE auto dispatch(std::string_view c, std::tuple<Entries...
     return dispatch_compatibility<0, indices>(c, a);
   }
 }
-
-#undef META_MATCH_DETAIL_BYTES
-#undef META_MATCH_DETAIL_16
 
 }  // namespace detail
 
@@ -514,7 +497,7 @@ META_MATCH_ALWAYS_INLINE auto match_terminated(
     std::string_view input, std::tuple<Handler<Keys, Fns>...>& handlers,
     Commit commit) -> bool {
   constexpr auto& tree = detail::compiled_trie<Keys...>;
-  const auto index = tree.find(input, static_cast<unsigned char>(Terminator));
+  const auto index = detail::find_in_trie<tree, static_cast<unsigned char>(Terminator)>(input);
   if (index == detail::no_index) return false;
   commit(tree.keys[index].size());
   detail::invoke_index(index, handlers, std::index_sequence_for<Fns...>{});

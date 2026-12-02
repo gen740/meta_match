@@ -505,7 +505,21 @@ void exhaustive_small_inputs() {
 #ifndef META_MATCH_TEST_NO_PREFIX_DETAILS
 using meta_match::detail::compiled_trie;
 
+template <std::size_t... I>
+void full_alphabet_node(std::index_sequence<I...>) {
+  constexpr auto& tree = compiled_trie<byte_key<I ^ 0xa5>()...>;
+  static_assert(tree.nodes[0].child_count == 256);
+  for (unsigned int i = 0; i < 256; ++i) {
+    const char bytes[] = {static_cast<char>(i), '!'};
+    check(meta_match::detail::find_in_trie<tree>({bytes, 1}) == (i ^ 0xa5),
+          "full alphabet maps to declaration order");
+    check(meta_match::detail::find_in_trie<tree>({bytes, 2}) == meta_match::detail::no_index,
+          "full alphabet rejects trailing input");
+  }
+}
+
 void prefix_policy_tests() {
+  full_alphabet_node(std::make_index_sequence<256>{});
   // Cached children retain original (not sorted or subtuple-local) indices.
   // Ended keys must not count as actual NUL-byte candidates.
   constexpr auto& binary = compiled_trie<"\xff\0", "\0x\0", "", "\x01z", "\0", "\xff",
@@ -702,10 +716,10 @@ void shared_prefix_tests() {
 #ifndef META_MATCH_TEST_NO_PREFIX_DETAILS
   std::apply([]<class... H>(const H&...) {
     constexpr auto& tree = compiled_trie<H::literal()...>;
-    static_assert(tree.find("A0000000") == 2);
-    static_assert(tree.find("A0000000\"x") == 0);
-    static_assert(tree.find("A0000000\"x\"", '"') == 2);
-    static_assert(tree.find("A0000001") == meta_match::detail::no_index);
+    static_assert(meta_match::detail::find_in_trie<tree>("A0000000") == 2);
+    static_assert(meta_match::detail::find_in_trie<tree>("A0000000\"x") == 0);
+    static_assert(meta_match::detail::find_in_trie<tree, '"'>("A0000000\"x\"") == 2);
+    static_assert(meta_match::detail::find_in_trie<tree>("A0000001") == meta_match::detail::no_index);
   }, handlers);
 #endif
   mutations(handlers, log);
@@ -799,7 +813,7 @@ int main() {
   mutations(binary, log);
   guard_tests(binary, log);
   all_byte_groups(std::make_index_sequence<16>{});
-  // Cross the wide-switch threshold with sparse unsigned bytes and shuffled declaration order.
+  // Exercise sparse unsigned bytes in shuffled declaration order.
   byte_group<255, 17>(std::make_index_sequence<17>{});
   exhaustive_small_inputs();
   callable_tests();
