@@ -4,6 +4,8 @@
 time. It emits length/byte `switch` branches and calls the selected nullary
 handler directly, without a runtime hash table or indirect handler table.
 
+For isolated compile and runtime costs across JSON, numeric, UUID and shared-prefix keys, see the [lookup comparison](bench/lookup/README.md).
+
 ## Quick Example
 
 ```cpp

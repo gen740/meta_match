@@ -1,0 +1,9 @@
+dataset,glaze_plan
+words3,invalid
+words5,full_flat
+ascii7_24,front_hash
+json10,unique_index
+prefix16,full_flat
+uint32_32,front_hash
+uint32_128,front_hash
+uuid4_32,front_hash
